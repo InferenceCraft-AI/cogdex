@@ -1,6 +1,6 @@
 [package]
 name = "cogdex"
-version = "0.1.1"
+version = "0.1.2"
 description = "Cogdex macOS desktop shell"
 authors = ["Cogdex"]
 license = "Apache-2.0"
