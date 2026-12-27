@@ -77,7 +77,7 @@ export default function App() {
 
   const showToast = useCallback((message: string, kind: "ok" | "bad" = "ok") => {
     setToast({ message, kind });
-    window.setTimeout(() => setToast(null), 3600);
+    window.setTimeout(() => setToast(null), kind === "bad" ? 7000 : 3600);
   }, []);
 
   const loadReviews = useCallback(async () => {
@@ -172,6 +172,7 @@ export default function App() {
   // show up (counts, Files list, passport reviews) without pressing Refresh.
   const [syncTick, setSyncTick] = useState(0);
   const [syncPending, setSyncPending] = useState(0);
+  const [syncSkipped, setSyncSkipped] = useState(0);
   const backendUp = !!status && !booting && !bootError;
   useEffect(() => {
     if (!backendUp) return;
@@ -195,15 +196,16 @@ export default function App() {
       if (running || stopped) return;
       running = true;
       try {
-        const { events, latest_id, pending } = await fetchSyncEvents(after);
+        const { events, latest_id, pending, skipped } = await fetchSyncEvents(after);
         setSyncPending(pending ?? 0);
+        setSyncSkipped(skipped ?? 0);
         after = latest_id;
         localStorage.setItem(KEY, String(latest_id));
         if (!events.length || stopped) return;
 
         const message = describeSyncEvents(events);
         if (document.hasFocus()) {
-          showToast(message);
+          showToast(message, events.some((e) => e.kind === "skipped") ? "bad" : "ok");
         } else {
           unseen.push(message);
           void notifyIfInBackground(message);
@@ -362,6 +364,7 @@ export default function App() {
                 ? "reading"
                 : "ok"
         }
+        syncSkipped={syncSkipped}
         syncDir={status?.sync_dir ?? null}
         chats={chats}
         onOpenChat={(id) => void onOpenChat(id)}

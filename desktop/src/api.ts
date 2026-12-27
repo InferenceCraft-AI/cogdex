@@ -13,6 +13,7 @@ import type {
   ReviewField,
   SavedMessage,
   SetupStatus,
+  SkippedFile,
   SyncEvent,
 } from "./types";
 
@@ -184,9 +185,13 @@ export async function activateChat(id: number) {
 
 export async function fetchSyncEvents(after: number | null) {
   const query = after == null ? "" : `?after=${after}`;
-  return apiWithTokenRetry<{ events: SyncEvent[]; latest_id: number; pending?: number }>(
+  return apiWithTokenRetry<{ events: SyncEvent[]; latest_id: number; pending?: number; skipped?: number }>(
     `/sync/events${query}`,
   );
+}
+
+export async function fetchSkippedFiles() {
+  return (await apiWithTokenRetry<{ files: SkippedFile[] }>("/sync/skipped")).files;
 }
 
 export async function setSyncFolder(path: string) {

@@ -43,6 +43,8 @@ from cogdex.api_models import (
     ReviewsResponse,
     SetupStatus,
     SourceChunk,
+    SkippedFile,
+    SkippedFilesResponse,
     SyncEvent,
     SyncEventsResponse,
     SyncFolderRequest,
@@ -81,6 +83,7 @@ from cogdex.sync.worker import (
     current_sync_dir,
     latest_event_id,
     recent_events,
+    skipped_files,
     save_sync_dir,
 )
 
@@ -636,6 +639,7 @@ def erase_personal_data(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteR
     conn.execute("DELETE FROM expiry_notices")
     conn.execute("DELETE FROM reminders")
     conn.execute("DELETE FROM sync_events")
+    conn.execute("DELETE FROM skipped_files")
     conn.execute("DELETE FROM sync_jobs")
     conn.execute("DELETE FROM settings WHERE key = ?", (PROFILE_KEY,))
     uninstall_expiry_agent()
@@ -680,6 +684,17 @@ def sync_events(
         pending=conn.execute(
             "SELECT COUNT(*) FROM sync_jobs WHERE status IN ('pending', 'processing')"
         ).fetchone()[0],
+        skipped=conn.execute("SELECT COUNT(*) FROM skipped_files").fetchone()[0],
+    )
+
+
+@app.get(
+    "/sync/skipped", response_model=SkippedFilesResponse, dependencies=[Depends(verify_token)]
+)
+def sync_skipped(conn: sqlite3.Connection = Depends(get_conn)) -> SkippedFilesResponse:
+    """Files in the watched folder that could not be read, and why."""
+    return SkippedFilesResponse(
+        files=[SkippedFile(**row, name=Path(row["path"]).name) for row in skipped_files(conn)]
     )
 
 

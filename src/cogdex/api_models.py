@@ -219,17 +219,32 @@ class PrepareResponse(BaseModel):
 
 class SyncEvent(BaseModel):
     id: int
-    kind: str  # added | updated | removed
+    kind: str  # added | updated | removed | skipped
     path: str
     name: str
     facts_removed: int = 0
     created_at: str
+    # Why the file was not read, on "skipped" events.
+    reason: str | None = None
 
 
 class SyncEventsResponse(BaseModel):
     events: list[SyncEvent]
     latest_id: int
     pending: int = Field(0, description="Files the watcher has queued but not read yet")
+    # Files in the watched folder that could not be read.
+    skipped: int = 0
+
+
+class SkippedFile(BaseModel):
+    path: str
+    name: str
+    reason: str
+    created_at: str
+
+
+class SkippedFilesResponse(BaseModel):
+    files: list[SkippedFile]
 
 
 class SyncFolderRequest(BaseModel):

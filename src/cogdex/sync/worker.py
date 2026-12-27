@@ -13,11 +13,28 @@ from cogdex.config import Settings, get_settings
 from cogdex.db.connection import Database
 from cogdex.inference.ollama import OllamaError
 from cogdex.memory.episodic import EpisodicMemory
-from cogdex.memory.semantic import SemanticMemory, is_supported
+from cogdex.memory.semantic import (
+    EXCLUDED_DIR_NAMES,
+    NoReadableText,
+    PasswordRequired,
+    SemanticMemory,
+    is_supported,
+)
 
 logger = logging.getLogger(__name__)
 
 SYNC_DIR_KEY = "sync_dir"
+
+# Documents someone would expect Cogdex to read, but it cannot. Anything else it
+# does not support (code, music, archives) is ignored without a message.
+UNREADABLE_SUFFIXES = {
+    ".xls", ".xlsx", ".csv", ".numbers", ".ppt", ".pptx", ".key", ".pages", ".eml", ".msg",
+}
+
+# A file still being copied or downloaded can look damaged. One that fails is read
+# again once nothing has touched it for this long.
+SETTLE_SECONDS = 3.0
+SETTLE_LIMIT = 60.0
 
 
 def _db(settings: Settings) -> Database:
@@ -47,6 +64,14 @@ def _should_index(path: Path) -> bool:
     return is_supported(path)
 
 
+def _is_unreadable_document(path: Path) -> bool:
+    return (
+        path.suffix.lower() in UNREADABLE_SUFFIXES
+        and not path.name.startswith((".", "~$"))
+        and not any(part in EXCLUDED_DIR_NAMES for part in path.parts)
+    )
+
+
 def enqueue(conn: sqlite3.Connection, path: Path, priority: int = 0) -> None:
     conn.execute(
         """
@@ -69,7 +94,7 @@ class SyncHandler(FileSystemEventHandler):
         self.settings = settings
 
     def _enqueue(self, path: Path, *, is_directory: bool) -> None:
-        if not is_directory and not _should_index(path):
+        if not is_directory and not _should_index(path) and not _is_unreadable_document(path):
             return
         with _db(self.settings) as conn:
             enqueue(conn, path)
@@ -104,9 +129,74 @@ def _record(conn: sqlite3.Connection, kind: str, path: str, facts_removed: int =
 
 def _ingest(conn: sqlite3.Connection, semantic: SemanticMemory, path: Path) -> None:
     known = conn.execute("SELECT 1 FROM documents WHERE path = ?", (str(path),)).fetchone()
+    try:
+        chunks = semantic.ingest_file(path)
+    except (OllamaError, sqlite3.OperationalError):
+        raise
+    except Exception:
+        if not _wait_until_settled(path):
+            raise
+        chunks = semantic.ingest_file(path)
     # Zero chunks means the text was unchanged (a save without edits); not news.
-    if semantic.ingest_file(path):
+    if chunks:
         _record(conn, "updated" if known else "added", str(path))
+
+
+def _wait_until_settled(path: Path) -> bool:
+    """Wait for a file that was just written to stop changing. False if it already had."""
+    waited = False
+    deadline = time.monotonic() + SETTLE_LIMIT
+    while time.monotonic() < deadline:
+        # ctime, because Finder keeps the original's modification time on a copy.
+        remaining = SETTLE_SECONDS - (time.time() - path.stat().st_ctime)
+        if remaining <= 0:
+            break
+        waited = True
+        time.sleep(min(remaining, SETTLE_SECONDS) + 0.05)
+    return waited
+
+
+def _skip_reason(path: Path, exc: Exception | None = None) -> str:
+    """Why a file was not read, to follow "Couldn't read Tax.pdf: "."""
+    if exc is None:
+        return f"Cogdex can't open {path.suffix.lower()} files yet"
+    if isinstance(exc, PasswordRequired):
+        return "it needs a password"
+    if isinstance(exc, NoReadableText):
+        return "no readable text was found"
+    if isinstance(exc, PermissionError):
+        return "macOS did not allow access"
+    return "it may be damaged"
+
+
+def _record_skip(conn: sqlite3.Connection, path: Path, reason: str) -> None:
+    """Remember a file that was not read. Only news is announced, not every rescan."""
+    if not path.exists():
+        return
+    known = conn.execute(
+        "SELECT reason FROM skipped_files WHERE path = ?", (str(path),)
+    ).fetchone()
+    if known and known[0] == reason:
+        return
+    conn.execute(
+        "INSERT INTO skipped_files (path, reason) VALUES (?, ?) "
+        "ON CONFLICT(path) DO UPDATE SET reason = excluded.reason, created_at = datetime('now')",
+        (str(path), reason),
+    )
+    _record(conn, "skipped", str(path))
+
+
+def _forget_missing_skips(conn: sqlite3.Connection) -> None:
+    for row in conn.execute("SELECT path FROM skipped_files").fetchall():
+        if not Path(row[0]).exists():
+            conn.execute("DELETE FROM skipped_files WHERE path = ?", (row[0],))
+
+
+def skipped_files(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT path, reason, created_at FROM skipped_files ORDER BY created_at DESC, path"
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def _remove(conn: sqlite3.Connection, semantic: SemanticMemory, path: Path) -> None:
@@ -120,8 +210,10 @@ def _remove(conn: sqlite3.Connection, semantic: SemanticMemory, path: Path) -> N
 
 def recent_events(conn: sqlite3.Connection, after: int) -> list[dict]:
     rows = conn.execute(
-        "SELECT id, kind, path, facts_removed, created_at FROM sync_events"
-        " WHERE id > ? ORDER BY id",
+        "SELECT e.id, e.kind, e.path, e.facts_removed, e.created_at, s.reason"
+        " FROM sync_events e LEFT JOIN skipped_files s"
+        " ON e.kind = 'skipped' AND s.path = e.path"
+        " WHERE e.id > ? AND (e.kind != 'skipped' OR s.path IS NOT NULL) ORDER BY e.id",
         (after,),
     ).fetchall()
     return [dict(row) for row in rows]
@@ -147,11 +239,12 @@ def reconcile(conn: sqlite3.Connection, settings: Settings, folder: Path) -> int
         # rglob skips what it may not read, so a folder macOS has not allowed looks
         # empty and every document would be dropped. This raises instead.
         os.listdir(folder)
-    on_disk = (
-        {p for p in folder.rglob("*") if p.is_file() and _should_index(p)}
-        if folder.is_dir()
-        else set()
-    )
+    files = {p for p in folder.rglob("*") if p.is_file()} if folder.is_dir() else set()
+    on_disk = {p for p in files if _should_index(p)}
+    for path in sorted(p for p in files if _is_unreadable_document(p)):
+        _record_skip(conn, path, _skip_reason(path))
+    _forget_missing_skips(conn)
+    conn.commit()
 
     changed = 0
     for path in sorted(on_disk):
@@ -164,6 +257,8 @@ def reconcile(conn: sqlite3.Connection, settings: Settings, folder: Path) -> int
             raise
         except Exception as exc:  # noqa: BLE001 — one unreadable file must not stop the folder
             logger.info("Skipped %s: %s", path.name, exc)
+            conn.rollback()
+            _record_skip(conn, path, _skip_reason(path, exc))
         conn.commit()
         changed += 1
 
@@ -200,9 +295,12 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
             elif path.is_file():
                 if _should_index(path):
                     _ingest(conn, semantic, path)
+                elif _is_unreadable_document(path):
+                    _record_skip(conn, path, _skip_reason(path))
             else:
                 # Gone: deleted, or the old name of a move. Covers a whole folder too.
                 _remove(conn, semantic, path)
+                _forget_missing_skips(conn)
             conn.execute(
                 "UPDATE sync_jobs SET status = 'done', updated_at = datetime('now') WHERE id = ?",
                 (job_id,),
@@ -223,6 +321,8 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
             raise
         except Exception as exc:  # noqa: BLE001 — queue worker captures per-job failures
             conn.rollback()
+            if path.is_file():
+                _record_skip(conn, path, _skip_reason(path, exc))
             conn.execute(
                 """
                 UPDATE sync_jobs
@@ -290,6 +390,9 @@ class FolderWatcher:
             with _db(self.settings) as conn:
                 # Jobs left over from a folder we no longer watch would re-add its files.
                 conn.execute("DELETE FROM sync_jobs WHERE status IN ('pending', 'processing')")
+                for row in skipped_files(conn):
+                    if folder not in Path(row["path"]).parents:
+                        conn.execute("DELETE FROM skipped_files WHERE path = ?", (row["path"],))
                 enqueue(conn, folder, priority=1)
             if folder.is_dir():
                 observer = Observer()

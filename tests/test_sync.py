@@ -323,3 +323,92 @@ def test_a_denied_folder_does_not_empty_the_index(settings, embedded) -> None:
         finally:
             settings.sync_dir.chmod(0o755)
         assert conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == before
+
+
+def _locked_pdf(path: Path) -> None:
+    """A PDF whose trailer asks for a password that nobody has."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        b"<< /Filter /Standard /V 1 /R 2 /Length 40 /P -44 /O <" + b"11" * 32 + b"> /U <" + b"22" * 32 + b"> >>",
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    start = len(out)
+    out += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    ident = b"<" + b"33" * 16 + b">"
+    out += b"trailer\n<< /Size 5 /Root 1 0 R /Encrypt 4 0 R /ID [" + ident + ident + b"] >>\n"
+    path.write_bytes(out + b"startxref\n%d\n%%%%EOF\n" % start)
+
+
+@pytest.fixture
+def no_settling(monkeypatch) -> None:
+    monkeypatch.setattr("cogdex.sync.worker.SETTLE_SECONDS", 0.0)
+
+
+def _skips(conn) -> dict[str, str]:
+    from cogdex.sync.worker import skipped_files
+
+    return {Path(row["path"]).name: row["reason"] for row in skipped_files(conn)}
+
+
+def test_files_that_cannot_be_read_are_reported_once(settings, embedded, no_settling) -> None:
+    folder = settings.sync_dir
+    _locked_pdf(folder / "Tax.pdf")
+    (folder / "Broken.pdf").write_bytes(b"not a pdf")
+    (folder / "Budget.xlsx").write_bytes(b"PK")
+    (folder / "Empty.txt").write_text("")
+    (folder / "~$Budget.xlsx").write_bytes(b"PK")
+    (folder / "song.mp3").write_bytes(b"ID3")
+    with _db(settings) as conn:
+        reconcile(conn, settings, folder)
+        assert _skips(conn) == {
+            "Tax.pdf": "it needs a password",
+            "Broken.pdf": "it may be damaged",
+            "Budget.xlsx": "Cogdex can't open .xlsx files yet",
+            "Empty.txt": "no readable text was found",
+        }
+        events = recent_events(conn, after=0)
+        assert {e["kind"] for e in events} == {"skipped"} and len(events) == 4
+        assert all(e["reason"] for e in events)
+        # The next launch scans again; the same files are not news twice.
+        reconcile(conn, settings, folder)
+        assert len(recent_events(conn, after=0)) == 4
+
+
+def test_a_skipped_file_leaves_the_list_when_fixed_or_deleted(
+    settings, embedded, no_settling
+) -> None:
+    note, tax = settings.sync_dir / "note.txt", settings.sync_dir / "Tax.pdf"
+    note.write_text("")
+    _locked_pdf(tax)
+    with _db(settings) as conn:
+        for path in (note, tax):
+            enqueue(conn, path)
+        process_pending_jobs(conn, settings)
+        assert set(_skips(conn)) == {"note.txt", "Tax.pdf"}
+        note.write_text("vaccination record")
+        tax.unlink()
+        for path in (note, tax):
+            enqueue(conn, path)
+        process_pending_jobs(conn, settings)
+        assert _skips(conn) == {}
+
+
+def test_a_file_still_being_copied_is_not_reported(settings, embedded, monkeypatch) -> None:
+    import threading
+
+    monkeypatch.setattr("cogdex.sync.worker.SETTLE_SECONDS", 0.6)
+    path = settings.sync_dir / "Slow.txt"
+    path.write_text("")
+    writer = threading.Timer(0.3, path.write_text, args=("finished copying",))
+    writer.start()
+    with _db(settings) as conn:
+        enqueue(conn, path)
+        process_pending_jobs(conn, settings)
+        assert _skips(conn) == {}
+        assert [e["kind"] for e in recent_events(conn, after=0)] == ["added"]
+    writer.join()

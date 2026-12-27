@@ -1,6 +1,6 @@
 import type { SyncEvent } from "./types";
 
-const VERBS: Record<SyncEvent["kind"], string> = {
+const VERBS: Record<Exclude<SyncEvent["kind"], "skipped">, string> = {
   added: "Added",
   updated: "Updated",
   removed: "Removed",
@@ -26,10 +26,16 @@ export function describeSyncEvents(events: SyncEvent[]): string {
     if (facts) part += ` and ${facts} saved detail${facts === 1 ? "" : "s"}`;
     parts.push(part);
   }
+  const skipped = [...latest.values()].filter((e) => e.kind === "skipped");
+  if (skipped.length === 1) {
+    parts.push(`Couldn't read ${skipped[0].name}: ${skipped[0].reason || "it may be damaged"}`);
+  } else if (skipped.length) {
+    parts.push(`Couldn't read ${skipped.length} files. See Memory & Index → Files`);
+  }
   return parts.join(" · ");
 }
 
 /** Paths that now hold new text, which may have produced a passport or card review. */
 export function changedPaths(events: SyncEvent[]): Set<string> {
-  return new Set(events.filter((e) => e.kind !== "removed").map((e) => e.path));
+  return new Set(events.filter((e) => e.kind === "added" || e.kind === "updated").map((e) => e.path));
 }

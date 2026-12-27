@@ -32,9 +32,16 @@ CREATE INDEX IF NOT EXISTS idx_sync_jobs_status ON sync_jobs(status);
 -- What the folder watcher changed, so the app can say "Added Passport.pdf".
 CREATE TABLE IF NOT EXISTS sync_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL,  -- added | updated | removed
+    kind TEXT NOT NULL,  -- added | updated | removed | skipped
     path TEXT NOT NULL,
     facts_removed INTEGER NOT NULL DEFAULT 0,  -- saved details forgotten with the file
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Files in the watched folder that could not be read, and why, so the app can say so.
+CREATE TABLE IF NOT EXISTS skipped_files (
+    path TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

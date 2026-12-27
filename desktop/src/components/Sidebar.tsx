@@ -10,6 +10,8 @@ type Props = {
   chunks: number | null;
   facts: number | null;
   sync: SyncState;
+  /** Files in the watched folder that could not be read. */
+  syncSkipped: number;
   syncDir: string | null;
   chats: ChatSummary[];
   onOpenChat: (id: number) => void;
@@ -47,6 +49,7 @@ export function Sidebar({
   chunks,
   facts,
   sync,
+  syncSkipped,
   syncDir,
   chats,
   onOpenChat,
@@ -159,7 +162,18 @@ export function Sidebar({
                 className={`text-[18px] ${SYNC[sync].className}`}
               />
               <div className="min-w-0">
-                <p className="text-[12px] font-medium text-on-surface">{SYNC[sync].label}</p>
+                <p className="text-[12px] font-medium text-on-surface">
+                  {SYNC[sync].label}
+                  {sync === "ok" && syncSkipped > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("memory")}
+                      className="ml-1 text-error hover:underline"
+                    >
+                      · {syncSkipped} not read
+                    </button>
+                  )}
+                </p>
                 <p
                   className="truncate text-[10px] text-on-surface-variant"
                   title={syncDir ?? undefined}

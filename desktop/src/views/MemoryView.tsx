@@ -6,6 +6,7 @@ import {
   clearIndex,
   fetchAlerts,
   fetchDocuments,
+  fetchSkippedFiles,
   fetchFacts,
   fetchReviews,
   ingestPath,
@@ -16,7 +17,7 @@ import {
 import { ConfirmDialog, type ConfirmRequest } from "../components/ConfirmDialog";
 import { ExpiryTimeline } from "../components/ExpiryTimeline";
 import { Icon } from "../components/Icon";
-import type { DocumentRow, ExpiryAlert, FactRow, MemoryTab, Review } from "../types";
+import type { DocumentRow, SkippedFile, ExpiryAlert, FactRow, MemoryTab, Review } from "../types";
 
 async function browseForFolder(): Promise<string | null> {
   const folder = await open({
@@ -72,6 +73,7 @@ export function MemoryView({
 }: Props) {
   const [tab, setTab] = useState<MemoryTab>("files");
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
+  const [skipped, setSkipped] = useState<SkippedFile[]>([]);
   const [facts, setFacts] = useState<FactRow[]>([]);
   const [alerts, setAlerts] = useState<ExpiryAlert[]>([]);
   const [ingest, setIngest] = useState("");
@@ -154,11 +156,13 @@ export function MemoryView({
 
   async function reload() {
     try {
-      const [docs, mem, expiry] = await Promise.all([
+      const [docs, mem, expiry, unread] = await Promise.all([
         fetchDocuments(),
         fetchFacts(),
         fetchAlerts(),
+        fetchSkippedFiles(),
       ]);
+      setSkipped(unread);
       setDocuments(docs);
       setFacts(mem);
       setAlerts(expiry.alerts);
@@ -403,6 +407,29 @@ export function MemoryView({
                 </button>
               </div>
             </div>
+
+            {skipped.length > 0 && (
+              <section
+                aria-label="Files Cogdex couldn't read"
+                className="rounded-xl border border-error/30 bg-surface-container p-4"
+              >
+                <h2 className="text-sm font-semibold text-on-surface">
+                  Couldn’t read {skipped.length} {skipped.length === 1 ? "file" : "files"}
+                </h2>
+                <p className="mt-1 text-[13px] text-on-surface-variant">
+                  Cogdex can’t answer from these. For a locked PDF, open it in Preview and choose
+                  File → Print → Save as PDF to make an unlocked copy.
+                </p>
+                <ul className="mt-3 max-h-60 divide-y divide-outline-variant/10 overflow-y-auto">
+                  {skipped.map((file) => (
+                    <li key={file.path} title={file.path} className="flex justify-between gap-4 py-2 text-[13px]">
+                      <span className="min-w-0 break-words font-mono text-on-surface">{file.name}</span>
+                      <span className="flex-shrink-0 text-error">{file.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             <div className="overflow-hidden rounded-xl bg-surface-container shadow-sm">
               <table className="w-full border-collapse text-left">

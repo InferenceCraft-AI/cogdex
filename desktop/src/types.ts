@@ -37,13 +37,22 @@ export type DueNotice = {
   body: string;
 };
 
+export type SkippedFile = {
+  path: string;
+  name: string;
+  reason: string;
+  created_at: string;
+};
+
 export type SyncEvent = {
   id: number;
-  kind: "added" | "updated" | "removed";
+  kind: "added" | "updated" | "removed" | "skipped";
   path: string;
   name: string;
   /** Saved Memory details forgotten along with a removed file. */
   facts_removed: number;
+  /** Why the file could not be read, on "skipped". */
+  reason?: string | null;
   created_at: string;
 };
 

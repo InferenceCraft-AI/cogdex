@@ -435,6 +435,14 @@ def is_supported(path: Path) -> bool:
     return not any(part in EXCLUDED_DIR_NAMES for part in path.parts)
 
 
+class PasswordRequired(ValueError):
+    """The document is locked, so its text cannot be read."""
+
+
+class NoReadableText(ValueError):
+    """The document opened but holds no text, not even by OCR."""
+
+
 class SemanticMemory:
     """Chunk, embed, and search documents via sqlite-vec."""
 
@@ -538,7 +546,14 @@ class SemanticMemory:
     def _open_pdf(self, path: Path):
         import pypdfium2 as pdfium
 
-        return pdfium.PdfDocument(path)
+        try:
+            return pdfium.PdfDocument(path)
+        except pdfium.PdfiumError as exc:
+            if "password" in str(exc).lower():
+                raise PasswordRequired(
+                    f"{path.name} needs a password. Add an unlocked copy instead."
+                ) from exc
+            raise ValueError(f"{path.name} is damaged or is not really a PDF.") from exc
 
     def _pdf_page_text(self, page) -> str:
         textpage = page.get_textpage()
@@ -634,7 +649,7 @@ class SemanticMemory:
     def ingest_file(self, path: Path) -> int:
         text = self.read_text(path)
         if not text.strip():
-            raise ValueError(
+            raise NoReadableText(
                 f"No extractable text in {path.name}. Scans and photos need text legible "
                 "enough for OCR; Word, RTF, and ODT files must carry a real text layer."
             )
@@ -646,6 +661,7 @@ class SemanticMemory:
             (str(path), content_hash),
         ).fetchone()
         if existing:
+            self.conn.execute("DELETE FROM skipped_files WHERE path = ?", (str(path),))
             return 0
 
         chunks = self.chunk_text(text)
@@ -674,6 +690,7 @@ class SemanticMemory:
                 (cursor.lastrowid, chunk),
             )
 
+        self.conn.execute("DELETE FROM skipped_files WHERE path = ?", (str(path),))
         self.conn.execute(
             """
             INSERT INTO documents (path, content_hash)

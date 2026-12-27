@@ -585,3 +585,18 @@ def test_clear_index_keeps_facts(client, tmp_path) -> None:
     assert client.delete("/index", headers=AUTH).json() == {"deleted": 1}
     assert client.get("/documents", headers=AUTH).json()["documents"] == []
     assert len(client.get("/facts", headers=AUTH).json()["facts"]) == 1
+
+
+def test_skipped_files_are_listed_with_the_reason(client) -> None:
+    from cogdex.db.connection import connect
+
+    conn = connect(api_module.settings.resolved_db_path)
+    conn.execute(
+        "INSERT INTO skipped_files (path, reason) VALUES ('/x/Tax.pdf', 'it needs a password')"
+    )
+    conn.commit()
+    conn.close()
+
+    files = client.get("/sync/skipped", headers=AUTH).json()["files"]
+    assert [(f["name"], f["reason"]) for f in files] == [("Tax.pdf", "it needs a password")]
+    assert client.get("/sync/events", headers=AUTH).json()["skipped"] == 1
