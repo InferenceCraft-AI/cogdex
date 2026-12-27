@@ -255,7 +255,7 @@ Notable behaviors:
 
 - **`cogdex sync`:** Watchdog on `SYNC_DIR` enqueues paths into `sync_jobs`; a worker polls and ingests.  
 - **API:** `GET /sync/jobs` exposes queue rows. The SPA “sync” summary is document counts, not a live watcher.  
-- **Reminders:** `reminders` table + `notify/ticker.py` (`osascript`) exist; nothing in `serve` or the CLI schedules a ticker loop yet.
+- **Reminders:** `reminders` table + `notify/ticker.py` (`osascript`) exist, but nothing schedules general reminders yet. Document expiry notifications run while `serve` is up, or from a LaunchAgent (`cogdex notify --install`).
 
 ---
 
@@ -263,10 +263,9 @@ Notable behaviors:
 
 | Item | Status |
 |------|--------|
-| Tauri / native macOS desktop UI | Planned; will use this HTTP API |
 | Token streaming on `/ask` | Ollama called with `stream: False`; SPA waits for full JSON |
 | Automatic fact extraction from chat | Facts are manual (CLI / API / UI) |
-| Reminder ticker wired into serve | Schema + helpers only |
+| General reminders (`reminders` table) | Schema + helpers only; document expiry notifications work |
 | Hard `network_policy` enforcement | Flag only on `/health` |
 | Pluggable vector backend | `VectorStore` ABC unused |
 | TD1 / TD2 MRZ | TD3 passport only |

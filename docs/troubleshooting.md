@@ -1,0 +1,12 @@
+# Troubleshooting
+
+| Symptom                                         | Cause and fix                                                                                                                                                                             |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Cannot reach Ollama at http://127.0.0.1:11434` | Ollama is not running. Start `ollama serve`.                                                                                                                                              |
+| `Ollama returned no embeddings for model '...'` | Model not pulled. Run `ollama pull embeddinggemma-2:270m`.                                                                                                                                |
+| `Indexed 0 chunks` / `No extractable text`      | Scanned PDF or image with no readable text. Try a higher-quality scan.                                                                                                                    |
+| `no such module: vec0` in a GUI tool            | That tool did not load `sqlite-vec`. Use `cogdex db` instead.                                                                                                                             |
+| `database is locked`                            | Another Cogdex process holds a write transaction. Find it with `lsof ~/Library/Application\ Support/Cogdex/cogdex.db` and exit it. Reading while `chat`, `sync`, or `serve` runs is fine. |
+| `401` / `403` from the API                      | Missing or wrong bearer token.                                                                                                                                                            |
+| Chat invents a wrong value                      | Usually garbled OCR in the source. Check with `cogdex db chunks`, then correct it via `cogdex remember`.                                                                                  |
+| An age is off by one year                       | The date was read day-first but the document is month-first. Store the unambiguous date with `cogdex remember "<name>" "date of birth" "1985-09-05"`.                                     |
