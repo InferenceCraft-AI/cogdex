@@ -1,0 +1,22 @@
+LONE STAR GAS
+Residential gas bill
+
+Customer  Sam Rivera and Maya Rivera
+Service address  418 Juniper Lane, Austin, TX 78704
+Account number  GS-4402918
+Bill date  10/16/2026
+Due date  11/06/2026
+Service period  09/14/2026 to 10/14/2026
+
+Meter  GS-MTR-2291
+Previous reading  4,102
+Current reading  4,146
+Usage  44 CCF
+
+Gas supply  44 CCF at $0.62  $27.28
+Delivery  44 CCF at $0.41  $18.04
+Customer charge  $12.50
+City sales tax  $3.18
+AMOUNT DUE  $60.99
+
+Pay the amount due by 11/06/2026. This is a fictional household bill for the test set.

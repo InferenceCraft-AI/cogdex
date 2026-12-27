@@ -1,0 +1,167 @@
+"""Decoding of the passport machine-readable zone (MRZ).
+
+OCR handles a passport bio-data page badly: the Hindi and English labels sit in
+two interleaved columns, so "Passport No." can come out beside the country code
+while the number itself lands under "Surname". The MRZ across the foot of the page
+is printed in OCR-B expressly to be machine-read and every field carries a check
+digit, so it is decoded here and the verified fields are prepended to the page as
+clean labelled text.
+
+Only TD3 (the two-line, 44-character passport layout) is handled. ID-card layouts
+TD1 and TD2 are not.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from itertools import pairwise
+
+LINE_LENGTH = 44
+_LINE = re.compile(r"^[A-Z0-9<]{44}$")
+
+# Two-digit years are ambiguous. A birth year cannot be in the future, and
+# passports are not issued with expiry dates a lifetime away, so the split at 70
+# follows the usual ICAO reading.
+EXPIRY_PIVOT = 70
+
+
+@dataclass(frozen=True)
+class Passport:
+    number: str
+    surname: str
+    given_names: str
+    nationality: str
+    sex: str | None
+    birth_date: date | None
+    expiry_date: date | None
+
+
+def _char_value(char: str) -> int | None:
+    if char == "<":
+        return 0
+    if char.isdigit():
+        return int(char)
+    if "A" <= char <= "Z":
+        return ord(char) - ord("A") + 10
+    return None
+
+
+def _check_digit(field: str) -> int | None:
+    weights = (7, 3, 1)
+    total = 0
+    for index, char in enumerate(field):
+        value = _char_value(char)
+        if value is None:
+            return None
+        total += value * weights[index % 3]
+    return total % 10
+
+
+def _verified(field: str, expected: str) -> bool:
+    digit = _check_digit(field)
+    return digit is not None and expected.isdigit() and digit == int(expected)
+
+
+def _to_date(yymmdd: str, *, is_birth: bool, today: date) -> date | None:
+    if not yymmdd.isdigit():
+        return None
+    yy, mm, dd = int(yymmdd[:2]), int(yymmdd[2:4]), int(yymmdd[4:])
+    if is_birth:
+        century = 1900 if yy > today.year % 100 else 2000
+    else:
+        century = 2000 if yy < EXPIRY_PIVOT else 1900
+    try:
+        return date(century + yy, mm, dd)
+    except ValueError:
+        return None
+
+
+def _clean_name(part: str) -> str:
+    return " ".join(part.replace("<", " ").split())
+
+
+def _split_names(line: str) -> tuple[str, str]:
+    surname, _, given = line[5:].partition("<<")
+    return _clean_name(surname), _clean_name(given)
+
+
+def _candidate_lines(text: str) -> list[tuple[str, str]]:
+    """Consecutive pairs of 44-character MRZ-shaped lines."""
+    lines = [line.replace(" ", "").upper() for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    return [
+        (first, second)
+        for first, second in pairwise(lines)
+        if _LINE.match(first) and _LINE.match(second) and first.startswith("P")
+    ]
+
+
+def parse(text: str, today: date | None = None) -> Passport | None:
+    """Decode the first verifiable passport MRZ in ``text``.
+
+    Returns None when no MRZ is present or its passport number fails its check
+    digit, since a misread number is worse than no answer at all.
+    """
+    now = today or datetime.now().astimezone().date()
+
+    for first, second in _candidate_lines(text):
+        number_field = second[0:9]
+        if not _verified(number_field, second[9]):
+            continue
+
+        birth_field, expiry_field = second[13:19], second[21:27]
+        surname, given_names = _split_names(first)
+        sex = second[20] if second[20] in {"M", "F"} else None
+
+        return Passport(
+            number=number_field.replace("<", ""),
+            surname=surname,
+            given_names=given_names,
+            nationality=second[10:13].replace("<", ""),
+            sex=sex,
+            birth_date=(
+                _to_date(birth_field, is_birth=True, today=now)
+                if _verified(birth_field, second[19])
+                else None
+            ),
+            expiry_date=(
+                _to_date(expiry_field, is_birth=False, today=now)
+                if _verified(expiry_field, second[27])
+                else None
+            ),
+        )
+    return None
+
+
+def summary_block(passport: Passport) -> str:
+    holder = " ".join(part for part in (passport.given_names, passport.surname) if part)
+    rows = [
+        ("Full name", holder),
+        ("Surname", passport.surname),
+        ("Given names", passport.given_names),
+        ("Passport number", passport.number),
+        ("Nationality", passport.nationality),
+        ("Sex", passport.sex),
+        # ISO form so no day/month ambiguity survives into the prompt.
+        ("Date of birth", passport.birth_date.isoformat() if passport.birth_date else None),
+        ("Date of expiry", passport.expiry_date.isoformat() if passport.expiry_date else None),
+    ]
+    lines = [f"{label}: {value}" for label, value in rows if value]
+    return (
+        "PASSPORT DETAILS (decoded from the machine-readable zone, check digits verified):\n"
+        + "\n".join(lines)
+    )
+
+
+def prepend_summary(text: str, today: date | None = None) -> str:
+    """Put verified passport fields at the top of the page text, if present.
+
+    Leading position matters: it keeps the clean fields in the first chunk, where
+    they are retrieved together rather than split from the label they belong to.
+    """
+    passport = parse(text, today)
+    if passport is None:
+        return text
+    return f"{summary_block(passport)}\n\n{text}"

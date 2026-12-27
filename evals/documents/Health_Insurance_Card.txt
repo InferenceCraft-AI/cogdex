@@ -1,0 +1,25 @@
+NORTHSTAR HEALTH
+PPO Plan
+Health insurance member card
+
+Member  MAYA RIVERA
+Member ID  NSH448812093
+Group Number  77120
+Plan  Northstar Gold PPO 1500
+Effective Date  01/01/2026
+
+Dependents
+01  SAM RIVERA
+02  AVA RIVERA
+
+Copays
+Primary care visit  $25
+Specialist visit  $50
+Urgent care  $75
+Emergency room  $250
+
+Rx BIN  610014
+Rx PCN  NSHRX
+Rx Group  NSH77120
+
+Member services  1-800-555-0142

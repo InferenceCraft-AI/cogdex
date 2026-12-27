@@ -1,0 +1,17 @@
+AUSTIN FAMILY CLINIC
+Patient statement
+
+Patient  Maya Rivera
+Account number  CL-552910
+Date of service  09/14/2026
+Provider  Dr. Priya Patel
+Description  Office visit, established patient
+
+Charges  $240.00
+Insurance adjustment  -$80.00
+Insurance paid  $0.00
+Patient responsibility  $160.00
+AMOUNT DUE  $160.00
+Due date  11/30/2026
+
+This is a fictional medical bill for the test set.

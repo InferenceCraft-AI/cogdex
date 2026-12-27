@@ -1,0 +1,17 @@
+HARBOR BANK
+Visa credit card statement
+
+Cardholder  Maya Rivera
+Account ending  4419
+Statement date  10/18/2026
+Payment due date  11/12/2026
+
+Previous balance  $980.12
+Payments  -$980.12
+Purchases  $1,246.40
+Fees  $0.00
+Interest  $0.00
+NEW BALANCE  $1,246.40
+Minimum payment due  $35.00
+
+Pay at least $35.00 by 11/12/2026. This is a fictional statement for the test set.

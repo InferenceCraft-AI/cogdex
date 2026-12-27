@@ -1,0 +1,7 @@
+PERMANENT RESIDENT CARD
+Surname  SOLBERG
+Given Name  INGRID
+USCIS#  218-604-977
+Category  IR1
+Card Expires  04/11/2033
+Resident Since  04/11/2019

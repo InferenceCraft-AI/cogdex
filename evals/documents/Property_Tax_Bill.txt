@@ -1,0 +1,17 @@
+TRAVIS COUNTY TAX OFFICE
+Property tax statement  2026
+
+Owner  Sam Rivera and Maya Rivera
+Property address  418 Juniper Lane, Austin, TX 78704
+Parcel number  448210-0917-0004
+Account number  T-229184
+
+Land value  $180,000
+Improvement value  $420,000
+Assessed value  $600,000
+Exemptions  Homestead
+Tax rate  1.8420 per $100
+AMOUNT DUE  $6,412.80
+Due date  01/31/2027
+
+Pay the county tax office. This is a fictional tax bill for the test set.

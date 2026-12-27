@@ -1,0 +1,293 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&amp;icon_names=chat_bubble,database,settings,sync,history,search,notifications,dns,power,chat,memory,edit,storage,magic_button,update,info" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">
+  tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+                "primary-fixed-dim": "#c6c6c7",
+                "surface-container-lowest": "#0e0e0e",
+                "outline": "#8e9192",
+                "on-secondary-fixed-variant": "#005236",
+                "error-container": "#93000a",
+                "on-primary-container": "#636565",
+                "background": "#131313",
+                "on-primary-fixed-variant": "#454747",
+                "on-secondary-fixed": "#002113",
+                "error": "#ffb4ab",
+                "primary-fixed": "#e2e2e2",
+                "secondary-container": "#00a572",
+                "on-surface": "#e5e2e1",
+                "inverse-primary": "#5d5f5f",
+                "on-surface-variant": "#c4c7c8",
+                "surface-container-highest": "#353534",
+                "on-secondary-container": "#00311f",
+                "secondary-fixed": "#6ffbbe",
+                "surface": "#131313",
+                "on-primary": "#2f3131",
+                "on-error": "#690005",
+                "tertiary-container": "#d3e4fe",
+                "outline-variant": "#444748",
+                "surface-container-low": "#1c1b1b",
+                "tertiary-fixed-dim": "#b7c8e1",
+                "on-background": "#e5e2e1",
+                "on-tertiary": "#213145",
+                "primary-container": "#e2e2e2",
+                "on-tertiary-container": "#56657c",
+                "tertiary": "#ffffff",
+                "secondary-fixed-dim": "#4edea3",
+                "secondary": "#4edea3",
+                "tertiary-fixed": "#d3e4fe",
+                "surface-dim": "#131313",
+                "inverse-surface": "#e5e2e1",
+                "surface-bright": "#3a3939",
+                "on-primary-fixed": "#1a1c1c",
+                "primary": "#ffffff",
+                "inverse-on-surface": "#313030",
+                "on-error-container": "#ffdad6",
+                "surface-tint": "#c6c6c7",
+                "on-secondary": "#003824",
+                "surface-variant": "#353534",
+                "surface-container": "#201f1f",
+                "surface-container-high": "#2a2a2a",
+                "on-tertiary-fixed": "#0b1c30",
+                "on-tertiary-fixed-variant": "#38485d"
+        },
+        "borderRadius": {
+                "DEFAULT": "0.25rem",
+                "lg": "0.5rem",
+                "xl": "0.75rem",
+                "full": "9999px"
+        },
+        "spacing": {
+                "max-width-content": "900px",
+                "md": "16px",
+                "unit": "4px",
+                "xs": "4px",
+                "sidebar-width": "260px",
+                "xl": "40px",
+                "sm": "8px",
+                "lg": "24px"
+        },
+        "fontFamily": {
+                "code-block": [
+                        "JetBrains Mono"
+                ],
+                "title": [
+                        "Inter"
+                ],
+                "body-lg": [
+                        "Inter"
+                ],
+                "body-md": [
+                        "Inter"
+                ],
+                "data-label": [
+                        "JetBrains Mono"
+                ],
+                "headline": [
+                        "Inter"
+                ],
+                "display": [
+                        "Inter"
+                ]
+        },
+        "fontSize": {
+                "code-block": [
+                        "13px",
+                        {
+                                "lineHeight": "22px",
+                                "fontWeight": "400"
+                        }
+                ],
+                "title": [
+                        "18px",
+                        {
+                                "lineHeight": "24px",
+                                "fontWeight": "500"
+                        }
+                ],
+                "body-lg": [
+                        "16px",
+                        {
+                                "lineHeight": "24px",
+                                "fontWeight": "400"
+                        }
+                ],
+                "body-md": [
+                        "14px",
+                        {
+                                "lineHeight": "20px",
+                                "fontWeight": "400"
+                        }
+                ],
+                "data-label": [
+                        "11px",
+                        {
+                                "lineHeight": "16px",
+                                "letterSpacing": "0.05em",
+                                "fontWeight": "500"
+                        }
+                ],
+                "headline": [
+                        "24px",
+                        {
+                                "lineHeight": "32px",
+                                "letterSpacing": "-0.01em",
+                                "fontWeight": "600"
+                        }
+                ],
+                "display": [
+                        "32px",
+                        {
+                                "lineHeight": "40px",
+                                "letterSpacing": "-0.02em",
+                                "fontWeight": "600"
+                        }
+                ]
+        }
+},
+    },
+  }
+</script></head><body class="bg-background font-body-md text-on-surface dark selection:bg-primary/20"><aside class="fixed left-0 top-0 h-full w-sidebar-width bg-surface-container-low border-r border-outline-variant/10 z-50 flex flex-col pt-lg pb-lg shadow-[1px_0_12px_rgba(0,0,0,0.2)]"><div class="px-lg flex items-center gap-sm mb-md"><img alt="Cogdex Logo" class="h-8 w-8 object-contain" src="https://lh3.googleusercontent.com/aida/AP1WRLuNKLr3ORJhpel62ry2p6cZutX0PkFZfVoI3GsLx86Q6milKqVN2w8cCeUa7m0eyn1yHFCzDLcgrNXY32ShiIcxJTBz88j-CEPsbiJWvb1MOdAxEIA1CIUCBklzdCoqcnIjNOgj_pu9-_fq2CDpyOmTQ4G1ssjyKQPYGGbm5IfBspOEnud1x7zJ6NTbxsnjlstCbjrUJziY620lm6ynrW9-u0Xmr-hHB6DnL5ssibK-7dBEi6rNtC00lXc"><span class="font-headline text-title text-primary tracking-tight">Cogdex</span></div><nav class="flex-1 px-sm space-y-xs" data-active-classes="bg-surface-container-highest text-primary"><a class="flex items-center gap-md px-md py-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="chat" href="#"><span class="material-symbols-outlined text-title text-on-surface">chat_bubble</span><span class="font-title text-body-md">Chat</span></a><a class="flex items-center gap-md px-md py-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="memory-index" href="#"><span class="material-symbols-outlined text-title text-on-surface">database</span><span class="font-title text-body-md">Memory &amp; Index</span></a><a aria-current="page" class="flex items-center gap-md px-md py-sm rounded-lg transition-all bg-surface-container-highest text-primary" data-path="setup" href="#"><span class="material-symbols-outlined text-title text-on-surface">settings</span><span class="font-title text-body-md">Setup</span></a><div class="pt-lg pb-sm px-md uppercase font-data-label text-data-label text-outline tracking-widest">Session</div><div class="space-y-unit px-md"><div class="flex justify-between text-data-label text-on-surface-variant"><span class="">Documents</span><span class="font-code-block">12</span></div><div class="flex justify-between text-data-label text-on-surface-variant"><span class="">Chunks</span><span class="font-code-block">1,042</span></div><div class="flex justify-between text-data-label text-on-surface-variant"><span class="">Memory</span><span class="font-code-block">4.2MB</span></div></div></nav><div class="mt-auto p-md border-t border-outline-variant/10"><div class="bg-surface-container-lowest p-md rounded-xl flex items-center justify-between border border-outline-variant/5 shadow-inner"><div class="flex items-center gap-sm"><span class="material-symbols-outlined text-secondary animate-pulse">sync</span><div><p class="font-data-label text-data-label text-on-surface uppercase">Sync Status</p><p class="text-[10px] text-on-surface-variant">3 document(s) indexed</p></div></div><span class="material-symbols-outlined text-body-md text-on-surface">info</span></div></div></aside><div class="pl-sidebar-width"><header class="fixed top-0 left-sidebar-width right-0 h-16 bg-surface/80 backdrop-blur-2xl z-40 px-lg flex items-center justify-between border-b border-outline-variant/5"><div class="flex items-center gap-md"><span class="font-headline text-title text-on-surface">On-Device AI Vault</span><span class="px-sm py-xs rounded-full bg-secondary-container/20 text-secondary font-data-label text-data-label border border-secondary/20">CONNECTED</span></div><div class="flex items-center gap-md"><button class="relative w-10 h-10 flex items-center justify-center rounded-full hover:bg-surface-container-high transition-all text-on-surface"><span class="material-symbols-outlined">notifications</span><span class="absolute top-2 right-2 w-2 h-2 bg-error rounded-full border-2 border-surface-dim"></span></button><div class="ml-md flex items-center gap-sm pl-md border-l border-outline-variant/10"><img alt="Profile" class="w-8 h-8 rounded-full border border-outline-variant/20 shadow-sm" src="https://lh3.googleusercontent.com/aida/AP1WRLuc03cuo4naksBEXpFxLOdGgdpdi3hVuxnbc2lTJgGsDkD9Q66UTRAqHPDDaLiq8ymUCqin1ZTSeqb74MbaCCTrRiJ1Qj5ENbh_EIywn08K5vwIgcTw9ybpUmzi7IBtTUkjH1U44I9Vq3XmD14ZugLYCSoX1xuibXdPo2FouFTKQBgST_OnT4oIUmFe6eTlTm2D_GatQuScKRgy50SyWCBJPigpvUSrVbcL7rg60dSvM_h-ZKhQvOPfZw"></div></div></header><main class="relative pt-16 bg-surface min-h-screen"><div class="max-w-max-width-content mx-auto px-lg py-xl"><div class="flex flex-col w-full h-full p-lg gap-lg animate-[fade-in_0.3s_ease-out]">
+<div class="flex flex-col mb-xl">
+<h1 class="font-display text-display text-on-surface mb-sm tracking-tight">Setup</h1>
+<p class="font-body-lg text-body-lg text-on-surface-variant max-w-[600px]">Configure your local engine and model settings.</p>
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-lg h-full">
+<div class="lg:col-span-8 flex flex-col gap-lg">
+<div class="bg-surface-container/60 backdrop-blur-3xl rounded-2xl p-xl shadow-2xl border border-outline-variant/20 relative overflow-hidden group transition-all duration-300">
+<div class="relative z-10">
+<h2 class="font-title text-title text-on-surface mb-md flex items-center gap-sm">
+<span class="material-symbols-outlined text-primary">dns</span>
+                        Engine Status
+                    </h2>
+<div class="flex flex-col gap-sm">
+<div class="flex items-center justify-between p-sm rounded-lg hover:bg-surface-container-high transition-colors border border-transparent hover:border-outline-variant/10">
+<div class="flex items-center gap-md">
+<span class="material-symbols-outlined text-on-surface-variant text-sm">power</span>
+<span class="font-body-md text-on-surface">Ollama Connection</span>
+</div>
+<div class="flex items-center gap-sm bg-secondary-container/20 px-3 py-1 rounded-full"><span class="w-2 h-2 rounded-full bg-secondary animate-[pulse_2s_ease-in-out_infinite]"></span><span class="font-data-label text-data-label text-secondary uppercase">Connected</span></div>
+</div>
+<div class="w-full h-px bg-outline-variant/10"></div>
+<div class="flex items-center justify-between p-sm rounded-lg hover:bg-surface-container-high transition-colors border border-transparent hover:border-outline-variant/10">
+<div class="flex items-center gap-md">
+<span class="material-symbols-outlined text-on-surface-variant text-sm">chat</span>
+<span class="font-body-md text-on-surface">Chat Model</span>
+</div>
+<span class="font-code-block text-code-block text-on-surface bg-surface-variant px-2 py-1 rounded-md border border-outline-variant/10">llama3.2</span>
+</div>
+<div class="w-full h-px bg-outline-variant/10"></div>
+<div class="flex items-center justify-between p-sm rounded-lg hover:bg-surface-container-high transition-colors border border-transparent hover:border-outline-variant/10">
+<div class="flex items-center gap-md">
+<span class="material-symbols-outlined text-on-surface-variant text-sm">memory</span>
+<span class="font-body-md text-on-surface">Embedding Model</span>
+</div>
+<span class="font-code-block text-code-block text-on-surface bg-surface-variant px-2 py-1 rounded-md border border-outline-variant/10">nomic-embed-text</span>
+</div>
+</div>
+</div>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-lg">
+<div class="bg-surface-container/60 backdrop-blur-3xl rounded-2xl p-xl shadow-2xl border border-outline-variant/20 relative overflow-hidden group transition-all duration-300">
+<div class="relative z-10 h-full flex flex-col justify-between">
+<div>
+<h2 class="font-title text-title text-on-surface mb-md flex items-center gap-sm">
+<span class="material-symbols-outlined text-primary">dns</span>
+                                Storage
+                            </h2>
+<p class="font-data-label text-data-label text-on-surface-variant uppercase tracking-wider mb-md">Local Index Path</p>
+<div class="bg-surface-container-lowest p-md rounded-lg font-code-block text-code-block text-on-surface border border-outline-variant/10 break-all mb-lg shadow-inner">
+                                ~/Documents/Cogdex_Sync
+                            </div>
+</div>
+<button class="self-start flex items-center gap-xs px-md py-2 rounded-lg bg-surface-variant text-on-surface font-body-md border border-outline-variant/20 hover:bg-surface-container-high transition-all">
+<span class="material-symbols-outlined text-sm">edit</span>
+                            Change Path
+                        </button>
+</div>
+</div>
+<div class="bg-surface-container/60 backdrop-blur-3xl rounded-2xl p-xl shadow-2xl border border-outline-variant/20 relative overflow-hidden group transition-all duration-300">
+<div class="absolute inset-0 z-0 opacity-10 mix-blend-overlay" data-alt="A macro shot of a complex database schema diagram illuminated by soft, moody neon green and blue lighting, suggesting advanced local data storage and fast retrieval systems, dark sleek background, highly technical aesthetic." style="background-image: url(&quot;https://lh3.googleusercontent.com/aida-public/AB6AXuAsWALQ1XHsPUQyMiKs_kDR66XX9ei1MEAAW8DT959j1Br91Wnop390ZwKGzj--syIK8jgb-RhbhoeBIphD6MxgExI4D5a5d-6rjWgFD_vPAUYy7vi-AEMo9GVkfHr0BdO7vDipzgZ94gLFxjECMrO1M6AIwp8_p0IFk7Q8P1ponJTE3CPGUbFO00xeCjyB6LJFSJODb0-FkNbcjSf6myr84DzW3_hACORUBMEJsmEKvHVDJvMIUOqA&quot;);"></div>
+<div class="relative z-10 h-full flex flex-col justify-between">
+<div>
+<h2 class="font-title text-title text-on-surface mb-md flex items-center gap-sm">
+<span class="material-symbols-outlined text-primary">dns</span>
+                                Database
+                            </h2>
+<p class="font-data-label text-data-label text-on-surface-variant uppercase tracking-wider mb-md">Database Type</p>
+<div class="flex items-center gap-md">
+<div class="w-10 h-10 rounded-full bg-surface-variant flex items-center justify-center border border-outline-variant/20">
+<span class="material-symbols-outlined text-primary">storage</span>
+</div>
+<div>
+<div class="font-body-md font-medium text-on-surface">SQLite</div>
+<div class="font-data-label text-data-label text-primary">(vector-enabled)</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="flex flex-wrap gap-md mt-auto pt-lg border-t border-outline-variant/10">
+<button class="flex items-center gap-sm px-xl py-sm bg-primary text-on-primary rounded-lg font-title text-title hover:bg-primary/90 transition-all shadow-[0_0_15px_rgba(255,255,255,0.1)]">
+<span class="material-symbols-outlined text-sm">magic_button</span>
+                    Re-run Setup Wizard
+                </button>
+<button class="flex items-center gap-sm px-xl py-sm rounded-lg bg-surface-variant text-on-surface font-title text-title border border-outline-variant/20 hover:bg-surface-container-high transition-all">
+<span class="material-symbols-outlined text-sm">update</span>
+                    Check for Updates
+                </button>
+</div>
+</div>
+<div class="lg:col-span-4 hidden lg:block">
+<div class="sticky top-20">
+<div class="bg-surface-container/60 backdrop-blur-3xl rounded-2xl p-xl shadow-2xl border border-outline-variant/20">
+<div class="flex items-center justify-between mb-lg">
+<h3 class="font-title text-title text-on-surface">System Info</h3>
+<span class="material-symbols-outlined text-on-surface-variant">info</span>
+</div>
+<div class="space-y-md">
+<div class="flex flex-col gap-xs">
+<span class="font-data-label text-data-label text-on-surface-variant uppercase">OS</span>
+<span class="font-body-md text-on-surface">macOS 14.2 (Sonoma)</span>
+</div>
+<div class="w-full h-px bg-outline-variant/10"></div>
+<div class="flex flex-col gap-xs">
+<span class="font-data-label text-data-label text-on-surface-variant uppercase">Architecture</span>
+<span class="font-code-block text-code-block text-on-surface">arm64 (Apple Silicon)</span>
+</div>
+<div class="w-full h-px bg-outline-variant/10"></div>
+<div class="flex flex-col gap-xs">
+<div class="flex justify-between items-end mb-1">
+<span class="font-data-label text-data-label text-on-surface-variant uppercase">Memory Usage</span>
+<span class="font-data-label text-data-label text-on-surface">4.2 / 16 GB</span>
+</div>
+<div class="w-full h-1 bg-surface-variant rounded-full overflow-hidden">
+<div class="h-full bg-primary/40 w-[26%] rounded-full"></div>
+</div>
+</div>
+<div class="mt-xl pt-lg border-t border-outline-variant/10">
+<div class="w-full aspect-square rounded-xl overflow-hidden relative border border-outline-variant/10 shadow-inner">
+<div class="absolute inset-0 bg-surface/50 mix-blend-overlay z-10"></div>
+<div class="bg-cover bg-center" data-alt="A highly abstract, generative art piece showing flowing data streams, resembling neural network connections, rendered in deep blacks and bright contrasting whites with subtle hints of emerald green, minimalist and technological." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuB6mlRJxQPzTwsVVDpvLTGIGVU-Lkn92R2xyWOKlV9_Boec0DU-awRtwxjyX0qanXtOKaL7rIN3Hres5POxoj_tSSkviSMIjxXq8guALhQfqqpz6vmyh-lvTL0edCyirpf-aAgmuBEKxRxm5MhaUkfJweCT4dzgiaoid4XZSl9ndf53VSIba-2DarLp6c4I3tQDuMNvSKOP6vjUfnwJ4uB69EIebboDJ8Z9CCmu50DeTVQYqtMD6PAz')"></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div></main></div>
+
+
+
+
+
+
+
+
+
+
+</body></html>

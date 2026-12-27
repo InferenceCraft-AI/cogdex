@@ -1,0 +1,90 @@
+import sqlite3
+from dataclasses import dataclass
+
+# source_msg_id prefix for facts saved from a document's review ("doc:/path/to.pdf").
+# Facts typed in by hand have no source and are never removed with a document.
+DOC_SOURCE = "doc:"
+
+
+@dataclass
+class Fact:
+    subject: str
+    predicate: str
+    object: str
+    confidence: float = 1.0
+    source_msg_id: str | None = None
+
+
+class EpisodicMemory:
+    """Structured fact storage extracted via LLM tool calls."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def remember(self, fact: Fact) -> int:
+        cursor = self.conn.execute(
+            """
+            INSERT INTO facts (subject, predicate, object, confidence, source_msg_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (fact.subject, fact.predicate, fact.object, fact.confidence, fact.source_msg_id),
+        )
+        return cursor.lastrowid or 0
+
+    def remember_replacing(self, fact: Fact) -> int:
+        """Store ``fact``, replacing any earlier value for the same subject and label."""
+        for row in self.recall(subject=fact.subject, predicate=fact.predicate):
+            self.forget(row["id"])
+        return self.remember(fact)
+
+    def recall(self, subject: str | None = None, predicate: str | None = None) -> list[dict]:
+        clauses: list[str] = []
+        params: list[str] = []
+
+        if subject:
+            clauses.append("subject = ?")
+            params.append(subject)
+        if predicate:
+            clauses.append("predicate = ?")
+            params.append(predicate)
+
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            f"""
+            SELECT id, subject, predicate, object, confidence, created_at
+            FROM facts
+            {where}
+            ORDER BY created_at DESC
+            """,
+            params,
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def forget(self, fact_id: int) -> bool:
+        cursor = self.conn.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
+        return cursor.rowcount > 0
+
+    def forget_from_documents(self, paths: list[str]) -> int:
+        """Delete facts that were saved from these documents' reviews."""
+        removed = 0
+        for path in paths:
+            # Older facts point at the review id instead of the document.
+            legacy = [
+                f"review:{row[0]}"
+                for row in self.conn.execute("SELECT id FROM reviews WHERE path = ?", (path,))
+            ]
+            for source in (f"{DOC_SOURCE}{path}", *legacy):
+                removed += self.conn.execute(
+                    "DELETE FROM facts WHERE source_msg_id = ?", (source,)
+                ).rowcount
+        return removed
+
+    def clear(self) -> int:
+        cursor = self.conn.execute("DELETE FROM facts")
+        return cursor.rowcount
+
+    def format_for_prompt(self, facts: list[dict]) -> str:
+        if not facts:
+            return ""
+        lines = [f"- {f['subject']} {f['predicate']} {f['object']}" for f in facts]
+        return "Known facts:\n" + "\n".join(lines)

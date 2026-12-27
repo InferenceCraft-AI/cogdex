@@ -1,0 +1,17 @@
+HARBOR FIBER
+Internet and phone bill
+
+Account name  Maya Rivera
+Service address  418 Juniper Lane, Austin, TX 78704
+Account number  HF-7782104
+Bill date  10/20/2026
+Due date  11/09/2026
+
+Fiber 500 plan  $70.00
+Home phone  $15.00
+Router rental  $5.00
+Taxes and fees  $4.99
+AMOUNT DUE  $94.99
+
+Autopay is off. Pay $94.99 by 11/09/2026.
+This is a fictional household bill for the test set.

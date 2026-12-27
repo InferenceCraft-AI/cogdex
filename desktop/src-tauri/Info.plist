@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Cogdex reads the documents you put in your Cogdex_Sync folder. They never leave this Mac.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Cogdex reads documents you choose to add from your Desktop. They never leave this Mac.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Cogdex reads documents you choose to add from your Downloads folder. They never leave this Mac.</string>
+  <key>NSUserNotificationsUsageDescription</key>
+  <string>Cogdex notifies you on this Mac when a passport or other document is close to expiry.</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+</dict>
+</plist>

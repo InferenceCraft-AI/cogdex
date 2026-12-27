@@ -1,0 +1,73 @@
+UTILITY BILLING SOURCE LAYOUT
+WATER BILL
+Lakeview Water | FVT-WATER-118 | synthetic water statement
+ACCOUNT
+FVT-WATER-118
+BILL DATE
+2026-07-20
+DUE DATE
+2026-08-10
+PROPERTY REF
+FVT-PROP-118
+SERVICE ADDRESS
+118 Fixture Lane, Lakeview, OR 97000
+SERVICE PERIOD
+2026-06-20 to 2026-07-19
+METER
+WT-MTR-2719
+CURRENCY
+USD
+AMOUNT DUE AND PAYMENT STUB
+CURRENT BALANCE DUE
+$68.70
+PAY BY
+2026-08-10
+AMOUNT ENCLOSED
+__________
+ACCOUNT TO QUOTE
+FVT-WATER-118
+METER READS
+Meter
+Previous
+Current
+Usage
+Unit
+WT-MTR-2719
+442
+460
+18
+kL
+TIERED CHARGE BREAKDOWN
+Charge
+Quantity
+Unit
+Rate
+Amount
+Water usage tier 1
+10
+kL
+$1.82
+$18.20
+Water usage tier 2
+8
+kL
+$2.65
+$21.20
+Wastewater volume charge
+18
+kL
+$1.10
+$19.80
+Monthly service fee
+1
+bill
+$9.50
+$9.50
+WATER BILL TOTAL
+$68.70
+PAYMENT STATUS
+Not paid - specimen only
+Water bill geometry keeps tier quantities, meter units and waste-water line items distinct. Review both pages before allocation, accounting or payment; this is not a
+provider bill.
+Synthetic source layout - all parties, identifiers, amounts and signatures are invented; no official logo, seal, QR, checksum or filing.
+2

@@ -1,0 +1,35 @@
+[package]
+name = "cogdex"
+version = "0.1.1"
+description = "Cogdex macOS desktop shell"
+authors = ["Cogdex"]
+license = "Apache-2.0"
+edition = "2021"
+default-run = "Cogdex"
+
+[lib]
+name = "cogdex_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "Cogdex"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+getrandom = "0.2"
+libc = "0.2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-notification-sys = "0.6"

@@ -1,0 +1,303 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AskResponse,
+  BackendInfo,
+  ChatSummary,
+  ChatTurn,
+  DocumentRow,
+  DueNotice,
+  ExpiryAlert,
+  FactRow,
+  PrepareResponse,
+  Review,
+  ReviewField,
+  SavedMessage,
+  SetupStatus,
+  SyncEvent,
+} from "./types";
+
+const TOKEN_KEY = "cogdex.token";
+const BASE_KEY = "cogdex.baseUrl";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+let baseUrl = localStorage.getItem(BASE_KEY) || "http://127.0.0.1:8742";
+let token = localStorage.getItem(TOKEN_KEY) || "";
+
+export function getToken() {
+  return token;
+}
+
+export function setToken(next: string) {
+  token = next.trim();
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function clearToken() {
+  token = "";
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+export function getBaseUrl() {
+  return baseUrl;
+}
+
+export function setBaseUrl(next: string) {
+  baseUrl = next.replace(/\/$/, "");
+  localStorage.setItem(BASE_KEY, baseUrl);
+}
+
+export async function ensureBackend(): Promise<BackendInfo> {
+  const info = await invoke<BackendInfo>("ensure_backend");
+  setBaseUrl(info.baseUrl);
+  // Always prefer the token from Rust (env / token file / spawned serve).
+  if (info.token) setToken(info.token);
+  return info;
+}
+
+export async function fetchAppLocation(): Promise<{ needsMove: boolean }> {
+  try {
+    return await invoke<{ needsMove: boolean }>("app_location");
+  } catch {
+    return { needsMove: false };
+  }
+}
+
+export function moveToApplications(): Promise<void> {
+  return invoke("move_to_applications");
+}
+
+export function copyDiagnostics(): Promise<void> {
+  return invoke("copy_diagnostics");
+}
+
+/** Open a mailto: link with the system mail client (not the browser). */
+export function openMailto(url: string): Promise<void> {
+  return invoke("open_mailto", { url });
+}
+
+/** Re-read ~/Library/Application Support/Cogdex/api_token and apply it. */
+export async function reloadTokenFromDisk(): Promise<string | null> {
+  const next = await invoke<string | null>("read_api_token");
+  if (next) setToken(next);
+  return next;
+}
+
+export async function api<T>(
+  path: string,
+  { method = "GET", body }: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const payload = await response.json();
+      if (payload.detail) detail = String(payload.detail);
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(detail, response.status);
+  }
+
+  if (response.status === 204) return null as T;
+  return response.json() as Promise<T>;
+}
+
+/**
+ * Like api(), but on 401/403 once reloads the on-disk token and retries.
+ * Avoids the paste dialog when serve rotated the token file.
+ */
+export async function apiWithTokenRetry<T>(
+  path: string,
+  options?: { method?: string; body?: unknown },
+): Promise<T> {
+  try {
+    return await api<T>(path, options);
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) {
+      throw error;
+    }
+    clearToken();
+    const next = await reloadTokenFromDisk();
+    if (!next) throw error;
+    return api<T>(path, options);
+  }
+}
+
+export async function ask(question: string, history: ChatTurn[]) {
+  return apiWithTokenRetry<AskResponse>("/ask", {
+    method: "POST",
+    body: { question, history, save: true },
+  });
+}
+
+export async function fetchAlerts() {
+  return apiWithTokenRetry<{ alerts: ExpiryAlert[]; attention: number }>("/alerts");
+}
+
+export async function claimDueNotices() {
+  const data = await apiWithTokenRetry<{ notices: DueNotice[] }>("/notify/due", {
+    method: "POST",
+  });
+  return data.notices;
+}
+
+export async function fetchSavedChat() {
+  const data = await apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>(
+    "/chat",
+  );
+  return data.messages;
+}
+
+export async function fetchChats() {
+  const data = await apiWithTokenRetry<{ chats: ChatSummary[]; active_id: number | null }>("/chats");
+  return data;
+}
+
+export async function startNewChat() {
+  return apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>("/chats", {
+    method: "POST",
+  });
+}
+
+export async function activateChat(id: number) {
+  return apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>(
+    `/chats/${id}/activate`,
+    { method: "POST" },
+  );
+}
+
+export async function fetchSyncEvents(after: number | null) {
+  const query = after == null ? "" : `?after=${after}`;
+  return apiWithTokenRetry<{ events: SyncEvent[]; latest_id: number; pending?: number }>(
+    `/sync/events${query}`,
+  );
+}
+
+export async function setSyncFolder(path: string) {
+  return apiWithTokenRetry<{ sync_dir: string }>("/sync/folder", {
+    method: "PUT",
+    body: { path },
+  });
+}
+
+export async function deleteChat(id: number) {
+  return apiWithTokenRetry<{ deleted: number }>(`/chats/${id}`, { method: "DELETE" });
+}
+
+export async function clearSavedChat() {
+  return apiWithTokenRetry<{ deleted: number }>("/chat", { method: "DELETE" });
+}
+
+export async function fetchProfilePhoto() {
+  const data = await apiWithTokenRetry<{ photo: string | null }>("/profile");
+  return data.photo;
+}
+
+export async function saveProfilePhoto(photo: string) {
+  return apiWithTokenRetry<{ photo: string | null }>("/profile", {
+    method: "PUT",
+    body: { photo },
+  });
+}
+
+export async function exportMemory(path: string) {
+  return apiWithTokenRetry<{ path: string; facts: number }>("/export/memory", {
+    method: "POST",
+    body: { path },
+  });
+}
+
+export async function erasePersonalData() {
+  return apiWithTokenRetry<{ deleted: number }>("/data", { method: "DELETE" });
+}
+
+export async function clearProfilePhoto() {
+  return apiWithTokenRetry<{ deleted: number }>("/profile", { method: "DELETE" });
+}
+
+export async function fetchSetupStatus() {
+  return apiWithTokenRetry<SetupStatus>("/setup/status");
+}
+
+export async function prepareEngine() {
+  return apiWithTokenRetry<PrepareResponse>("/setup/prepare", { method: "POST" });
+}
+
+export async function fetchDocuments() {
+  const data = await apiWithTokenRetry<{ documents: DocumentRow[] }>("/documents");
+  return data.documents;
+}
+
+export async function fetchFacts() {
+  const data = await apiWithTokenRetry<{ facts: FactRow[] }>("/facts");
+  return data.facts;
+}
+
+export async function ingestPath(path: string) {
+  return apiWithTokenRetry<{ path: string; chunks_indexed: number; reviews: Review[] }>(
+    "/ingest",
+    {
+      method: "POST",
+      body: { path },
+    },
+  );
+}
+
+export async function fetchReviews(status = "pending") {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await apiWithTokenRetry<{ reviews: Review[] }>(`/reviews${query}`);
+  return data.reviews;
+}
+
+export async function confirmReview(id: number, subject: string, fields: ReviewField[]) {
+  return apiWithTokenRetry<{ facts: FactRow[] }>(`/reviews/${id}/confirm`, {
+    method: "POST",
+    body: { subject, fields },
+  });
+}
+
+export async function dismissReview(id: number) {
+  return apiWithTokenRetry<{ deleted: number }>(`/reviews/${id}/dismiss`, { method: "POST" });
+}
+
+export async function reindex() {
+  return apiWithTokenRetry<{ documents_cleared: number; chunks_indexed: number }>("/reindex", {
+    method: "POST",
+    body: {},
+  });
+}
+
+export async function clearIndex() {
+  return apiWithTokenRetry<{ deleted: number }>("/index", { method: "DELETE" });
+}
+
+export async function rememberFact(subject: string, predicate: string, object: string) {
+  return apiWithTokenRetry("/facts", {
+    method: "POST",
+    body: { subject, predicate, object },
+  });
+}
+
+export async function deleteFact(id: number) {
+  return apiWithTokenRetry(`/facts/${id}`, { method: "DELETE" });
+}
+
+export async function clearFacts() {
+  return apiWithTokenRetry<{ deleted: number }>("/facts", { method: "DELETE" });
+}

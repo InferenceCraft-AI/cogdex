@@ -1,0 +1,6 @@
+Form W-2 Wage and Tax Statement 2025
+Employer  CASCADE GRID SYSTEMS LLC
+Employer identification number  93-4471820
+Employee  Dev Prakash Menon
+Box 1 Wages  $138,420.55
+Box 2 Federal income tax withheld  $21,906.10

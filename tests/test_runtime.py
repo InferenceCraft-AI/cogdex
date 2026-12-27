@@ -1,0 +1,242 @@
+import hashlib
+import io
+import os
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+from cogdex.config import Settings
+from cogdex.inference import runtime
+from cogdex.inference.ollama import OllamaError
+from cogdex.inference.runtime import (
+    friendly_engine_error,
+    install_engine,
+    start_engine,
+    status_message,
+    stop_engine,
+)
+
+
+def test_friendly_error_never_names_ollama(monkeypatch) -> None:
+    monkeypatch.setattr("cogdex.inference.runtime.engine_installed", lambda *_a, **_k: True)
+    text = friendly_engine_error(OllamaError("Cannot reach Ollama at http://127.0.0.1:11434"))
+    assert "Ollama" not in text
+    assert "ollama" not in text
+    assert "Ready" in text or "ready" in text.lower() or "Setup" in text
+
+
+def test_friendly_error_when_engine_missing(monkeypatch) -> None:
+    monkeypatch.setattr("cogdex.inference.runtime.engine_installed", lambda *_a, **_k: False)
+    text = friendly_engine_error(OllamaError("Cannot reach Ollama"))
+    assert "Ollama" not in text
+    assert "downloading" in text.lower()
+
+
+def test_friendly_error_for_missing_models() -> None:
+    text = friendly_engine_error(OllamaError("Pull it with `ollama pull llama3.2`."))
+    assert "Ollama" not in text
+    assert "ollama" not in text
+    assert "download" in text.lower()
+
+
+def test_status_message_when_ready() -> None:
+    assert "Ready" in status_message(installed=True, reachable=True, models_ready=True)
+
+
+@pytest.mark.parametrize(
+    ("installed", "reachable", "models_ready"),
+    [(False, False, False), (True, False, False), (True, True, False)],
+)
+def test_status_message_never_names_the_engine(installed, reachable, models_ready) -> None:
+    text = status_message(
+        installed=installed, reachable=reachable, models_ready=models_ready
+    )
+    assert "Ollama" not in text
+    assert "ollama" not in text
+    assert "sqlite" not in text.lower()
+
+
+def _ollama_tarball() -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        payload = b"#!/bin/sh\nexit 0\n"
+        info = tarfile.TarInfo(name="bin/ollama")
+        info.size = len(payload)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+class _FakeStream:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def __enter__(self) -> "_FakeStream":
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def iter_bytes(self, _size: int = 0):
+        yield self._data
+
+
+class _FakeClient:
+    def __init__(self, data: bytes, **_kwargs) -> None:
+        self._data = data
+
+    def __enter__(self) -> "_FakeClient":
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+    def stream(self, _method: str, _url: str) -> _FakeStream:
+        return _FakeStream(self._data)
+
+
+def test_install_engine_extracts_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive = _ollama_tarball()
+    monkeypatch.setattr(
+        "cogdex.inference.runtime.httpx.Client",
+        lambda **kwargs: _FakeClient(archive, **kwargs),
+    )
+    monkeypatch.setattr(runtime, "ENGINE_ARCHIVE_SHA256", hashlib.sha256(archive).hexdigest())
+    settings = Settings(data_dir=tmp_path)
+    binary = install_engine(settings)
+    assert binary.name == "ollama"
+    assert binary.is_file()
+    assert binary.parent == tmp_path / "engine" / "bin"
+
+
+def test_install_engine_rejects_tampered_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = _ollama_tarball()
+    monkeypatch.setattr(
+        "cogdex.inference.runtime.httpx.Client",
+        lambda **kwargs: _FakeClient(archive, **kwargs),
+    )
+    monkeypatch.setattr(runtime, "ENGINE_ARCHIVE_SHA256", "0" * 64)
+    settings = Settings(data_dir=tmp_path)
+    with pytest.raises(OllamaError, match="internet"):
+        install_engine(settings)
+    assert runtime.find_engine_binary(tmp_path / "engine") is None
+    assert not (tmp_path / "engine" / "engine.tgz").exists()
+
+
+def test_engine_download_is_pinned() -> None:
+    assert "/latest/" not in runtime.ENGINE_ARCHIVE_URL
+    assert runtime.ENGINE_VERSION in runtime.ENGINE_ARCHIVE_URL
+    assert len(runtime.ENGINE_ARCHIVE_SHA256) == 64
+
+
+def test_install_engine_skips_download_when_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = tmp_path / "engine"
+    dest.mkdir()
+    existing = dest / "ollama"
+    existing.write_text("#!/bin/sh\n")
+    existing.chmod(0o755)
+
+    def boom(**_kwargs):
+        raise AssertionError("should not download")
+
+    monkeypatch.setattr("cogdex.inference.runtime.httpx.Client", boom)
+    settings = Settings(data_dir=tmp_path)
+    assert install_engine(settings) == existing
+
+
+def test_install_engine_explains_offline_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FailClient:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def __enter__(self) -> "FailClient":
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def stream(self, _method: str, _url: str):
+            raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr("cogdex.inference.runtime.httpx.Client", FailClient)
+    settings = Settings(data_dir=tmp_path)
+    with pytest.raises(OllamaError, match="internet"):
+        install_engine(settings)
+
+
+@pytest.fixture(autouse=True)
+def _no_owned_engine() -> None:
+    runtime._started_engine = None
+    yield
+    stop_engine()
+
+
+def test_stop_engine_terminates_process_we_started() -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+    )
+    runtime._started_engine = proc
+    stop_engine()
+    assert proc.poll() is not None
+    assert runtime._started_engine is None
+
+
+def test_stop_engine_is_a_noop_when_we_did_not_start() -> None:
+    stop_engine()
+    assert runtime._started_engine is None
+
+
+def test_start_engine_skips_when_already_reachable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime, "engine_reachable", lambda *_a, **_k: True)
+
+    def boom(*_a, **_k):
+        raise AssertionError("should not launch")
+
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    start_engine(Settings(data_dir=tmp_path))
+    assert runtime._started_engine is None
+
+
+def test_start_engine_remembers_the_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dummy = tmp_path / "ollama"
+    dummy.write_text("#!/bin/sh\n")
+    dummy.chmod(0o755)
+    monkeypatch.setattr(runtime, "engine_reachable", lambda *_a, **_k: False)
+    monkeypatch.setattr(runtime, "engine_binary", lambda *_a, **_k: dummy)
+
+    launched: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def fake_popen(args, **_kwargs):
+        launched.append(list(args))
+        return real_popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            start_new_session=True,
+        )
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    start_engine(Settings(data_dir=tmp_path))
+    assert launched == [[str(dummy), "serve"]]
+    assert runtime._started_engine is not None
+    pid = runtime._started_engine.pid
+    stop_engine()
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

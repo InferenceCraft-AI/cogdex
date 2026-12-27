@@ -1,0 +1,19 @@
+PRAIRIE LENDING
+Monthly mortgage statement
+
+Borrowers  Sam Rivera and Maya Rivera
+Property  418 Juniper Lane, Austin, TX 78704
+Loan number  ML-884120
+Statement date  15 October 2026
+
+Original principal  $438,400.00
+Principal balance  $401,220.18
+Interest rate  6.125%
+Monthly payment  $2,286.15
+Payment due  1 November 2026
+
+Principal this payment  $412.08
+Interest this payment  $1,486.55
+Escrow this payment  $387.52
+
+This is a fictional mortgage statement for the test set.

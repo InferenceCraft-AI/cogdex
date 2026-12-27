@@ -1,0 +1,7 @@
+CLEARVIEW OPTICAL
+Patient: Anika Suresh
+OD: -2.25 -0.50 x 170
+OS: -2.75 -0.25 x 010
+PD: 61
+Exam date: 05/12/2026
+Expires: 05/12/2028

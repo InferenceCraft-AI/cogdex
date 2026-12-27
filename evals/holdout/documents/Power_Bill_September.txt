@@ -1,0 +1,9 @@
+ROSE CITY POWER
+Account 5530-7712-04
+Service address 1190 SE Alder St Unit 5
+Billing period 09/02/2026 - 10/01/2026
+Usage 512 kWh
+Previous balance $88.13
+Payment received -$88.13
+Total due $94.62
+Due date 10/22/2026

@@ -1,0 +1,9 @@
+ALDER VETERINARY CLINIC
+Pet: Miso (cat)
+Owner: Anika Suresh
+Invoice 11862
+Rabies vaccine $38.00
+Wellness exam $72.00
+Total paid $110.00
+Next rabies vaccine due 08/20/2027
+Microchip 985113004728116

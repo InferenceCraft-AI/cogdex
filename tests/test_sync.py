@@ -1,0 +1,325 @@
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from cogdex.config import Settings
+from cogdex.db.connection import Database, migrate_fact_sources
+from cogdex.extract import ExtractedField
+from cogdex.inference.ollama import OllamaError
+from cogdex.memory.episodic import EpisodicMemory, Fact
+from cogdex.memory.semantic import SemanticMemory
+from cogdex.review import confirm, list_reviews
+from cogdex.sync.worker import (
+    FolderWatcher,
+    current_sync_dir,
+    enqueue,
+    process_pending_jobs,
+    recent_events,
+    reconcile,
+    save_sync_dir,
+)
+
+DIM = 8
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "data" / "cogdex.db",
+        sync_dir=tmp_path / "sync",
+        embedding_dim=DIM,
+    )
+    settings.ensure_dirs()
+    return settings
+
+
+@pytest.fixture
+def embedded(monkeypatch) -> list[str]:
+    """Every text sent for embedding, so a test can tell what was re-read."""
+    calls: list[str] = []
+
+    def embed(_self, texts):
+        calls.extend(texts)
+        return [[0.1] * DIM for _ in texts]
+
+    monkeypatch.setattr(SemanticMemory, "embed", embed)
+    return calls
+
+
+def _db(settings: Settings) -> Database:
+    return Database(settings.resolved_db_path, embedding_dim=DIM)
+
+
+def _indexed(settings: Settings) -> set[str]:
+    with _db(settings) as conn:
+        names = {Path(r["path"]).name for r in conn.execute("SELECT path FROM documents")}
+        chunk_sources = {
+            Path(r["source_path"]).name for r in conn.execute("SELECT source_path FROM chunks")
+        }
+    assert chunk_sources <= names, "chunks must not outlive their document"
+    return names
+
+
+def test_remove_path_takes_a_folder_but_not_its_lookalike_sibling(settings, embedded) -> None:
+    tax = settings.sync_dir / "Tax"
+    taxes = settings.sync_dir / "Taxes"
+    tax.mkdir()
+    taxes.mkdir()
+    (tax / "w2.txt").write_text("wage statement")
+    (taxes / "1099.txt").write_text("interest income")
+    with _db(settings) as conn:
+        SemanticMemory(conn, settings).ingest_path(settings.sync_dir)
+        assert SemanticMemory(conn, settings).remove_path(tax) == 1
+
+    assert _indexed(settings) == {"1099.txt"}
+
+
+def test_reconcile_adds_new_skips_unchanged_and_drops_missing(settings, embedded) -> None:
+    keep = settings.sync_dir / "keep.txt"
+    gone = settings.sync_dir / "gone.txt"
+    keep.write_text("passport renewal notes")
+    gone.write_text("old insurance card")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+    assert _indexed(settings) == {"keep.txt", "gone.txt"}
+
+    embedded.clear()
+    gone.unlink()
+    (settings.sync_dir / "new.txt").write_text("vaccination record")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+
+    assert _indexed(settings) == {"keep.txt", "new.txt"}
+    assert embedded == ["title: new | text: vaccination record"], (
+        "an unchanged file must not be read again"
+    )
+
+
+def test_reconcile_rereads_a_file_edited_while_cogdex_was_closed(settings, embedded) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("blood type A")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+
+    note.write_text("blood type O positive")
+    later = time.time() + 120
+    os.utime(note, (later, later))
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+        content = conn.execute("SELECT content FROM chunks").fetchone()["content"]
+    assert content == "blood type O positive"
+
+
+def test_reconcile_skips_office_lock_files_and_keeps_going(settings, embedded) -> None:
+    (settings.sync_dir / "~$Passport.docx").write_bytes(b"\x00lock")
+    (settings.sync_dir / "scan.pdf").write_bytes(b"not really a pdf")
+    (settings.sync_dir / "real.txt").write_text("driver licence")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+
+    assert _indexed(settings) == {"real.txt"}
+
+
+def test_deleted_and_moved_paths_leave_the_index(settings, embedded) -> None:
+    old = settings.sync_dir / "Kevin"
+    old.mkdir()
+    (old / "passport.txt").write_text("passport N1234567")
+    (settings.sync_dir / "card.txt").write_text("member id W123")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+
+    (settings.sync_dir / "card.txt").unlink()
+    new = settings.sync_dir / "Family"
+    old.rename(new)
+    with _db(settings) as conn:
+        for path in (settings.sync_dir / "card.txt", old, new):
+            enqueue(conn, path)
+        process_pending_jobs(conn, settings)
+        documents = [r["path"] for r in conn.execute("SELECT path FROM documents")]
+
+    assert documents == [str(new / "passport.txt")]
+
+
+def test_changes_are_recorded_for_the_app_to_announce(settings, embedded) -> None:
+    note = settings.sync_dir / "Kevin_Passport.txt"
+    note.write_text("passport N1234567")
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+
+        enqueue(conn, note)  # saved again with no edits
+        process_pending_jobs(conn, settings)
+
+        note.write_text("passport N1234567, renewed")
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+
+        note.unlink()
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+
+        events = recent_events(conn, after=0)
+
+    assert [(e["kind"], Path(e["path"]).name) for e in events] == [
+        ("added", "Kevin_Passport.txt"),
+        ("updated", "Kevin_Passport.txt"),
+        ("removed", "Kevin_Passport.txt"),
+    ]
+
+
+MRZ = (
+    "P<INDMARLOW<<KEVIN<<<<<<<<<<<<<<<<<<<<<<<<<<\n"
+    "N1234567<7IND9203181F31061101234567890123<36"
+)
+
+
+def _confirmed_passport(conn, settings, name: str, who: str) -> None:
+    passport = settings.sync_dir / name
+    passport.write_text(MRZ)
+    SemanticMemory(conn, settings).ingest_file(passport)
+    review = next(r for r in list_reviews(conn) if r.path == str(passport))
+    confirm(conn, review.id, who, [ExtractedField("passport number", "N1234567")])
+
+
+def test_deleting_a_file_forgets_what_was_saved_from_it(settings, embedded) -> None:
+    with _db(settings) as conn:
+        _confirmed_passport(conn, settings, "Kevin_Passport.txt", "Kevin")
+        _confirmed_passport(conn, settings, "Priya_Passport.txt", "Priya")
+        EpisodicMemory(conn).remember(Fact("Kevin", "fav color", "Orange"))
+
+    (settings.sync_dir / "Kevin_Passport.txt").unlink()
+    with _db(settings) as conn:
+        enqueue(conn, settings.sync_dir / "Kevin_Passport.txt")
+        process_pending_jobs(conn, settings)
+        left = {(f["subject"], f["predicate"]) for f in EpisodicMemory(conn).recall()}
+        removal = [e for e in recent_events(conn, after=0) if e["kind"] == "removed"]
+
+    assert left == {("Kevin", "fav color"), ("Priya", "passport number")}, (
+        "only the deleted passport's saved fields go; typed-in memory and other files stay"
+    )
+    assert [(Path(e["path"]).name, e["facts_removed"]) for e in removal] == [
+        ("Kevin_Passport.txt", 1)
+    ]
+
+
+def test_facts_saved_before_document_links_are_still_forgotten(settings, embedded) -> None:
+    with _db(settings) as conn:
+        _confirmed_passport(conn, settings, "Kevin_Passport.txt", "Kevin")
+        review_id = conn.execute("SELECT id FROM reviews").fetchone()["id"]
+        conn.execute("UPDATE facts SET source_msg_id = ?", (f"review:{review_id}",))
+        SemanticMemory(conn, settings).remove_path(settings.sync_dir / "Kevin_Passport.txt")
+        assert EpisodicMemory(conn).recall() == []
+
+
+def test_old_review_links_are_moved_onto_the_document(settings, embedded) -> None:
+    with _db(settings) as conn:
+        _confirmed_passport(conn, settings, "Kevin_Passport.txt", "Kevin")
+        review_id = conn.execute("SELECT id FROM reviews").fetchone()["id"]
+        conn.execute("UPDATE facts SET source_msg_id = ?", (f"review:{review_id}",))
+        conn.commit()
+
+        migrate_fact_sources(conn)
+        sources = {r[0] for r in conn.execute("SELECT source_msg_id FROM facts")}
+    assert sources == {f"doc:{settings.sync_dir / 'Kevin_Passport.txt'}"}
+
+
+def test_engine_not_ready_puts_the_job_back(settings, monkeypatch) -> None:
+    def down(_self, _texts):
+        raise OllamaError("engine starting")
+
+    monkeypatch.setattr(SemanticMemory, "embed", down)
+    note = settings.sync_dir / "note.txt"
+    note.write_text("hello")
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        with pytest.raises(OllamaError):
+            process_pending_jobs(conn, settings)
+        status = conn.execute("SELECT status FROM sync_jobs").fetchone()["status"]
+    assert status == "pending"
+
+
+def test_chosen_folder_is_remembered(settings, tmp_path) -> None:
+    with _db(settings) as conn:
+        assert current_sync_dir(conn, settings) == settings.sync_dir
+        save_sync_dir(conn, tmp_path / "Records")
+    with _db(settings) as conn:
+        assert current_sync_dir(conn, settings) == tmp_path / "Records"
+
+
+def _wait_for(check, timeout: float = 15.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def test_live_watcher_follows_adds_and_deletes(settings, embedded) -> None:
+    (settings.sync_dir / "before.txt").write_text("added while closed")
+    watcher = FolderWatcher(settings, poll_interval=0.2)
+    watcher.start(settings.sync_dir)
+    try:
+        assert _wait_for(lambda: _indexed(settings) == {"before.txt"})
+
+        (settings.sync_dir / "dropped.txt").write_text("dropped in while open")
+        assert _wait_for(lambda: "dropped.txt" in _indexed(settings))
+
+        (settings.sync_dir / "before.txt").unlink()
+        assert _wait_for(lambda: _indexed(settings) == {"dropped.txt"})
+    finally:
+        watcher.stop()
+
+
+def test_a_folder_waiting_for_permission_does_not_block_or_drop_files(
+    settings, embedded, monkeypatch
+) -> None:
+    """macOS holds the first read of ~/Documents until its prompt is answered."""
+    import threading
+
+    from cogdex.sync import worker
+
+    asked, allowed, watched = threading.Event(), threading.Event(), threading.Event()
+    answers = iter([PermissionError("denied"), None])
+
+    def listdir(_folder):
+        asked.set()
+        allowed.wait(5)
+        answer = next(answers)
+        if answer:
+            raise answer
+        return []
+
+    monkeypatch.setattr(worker.os, "listdir", listdir)
+    watcher = FolderWatcher(settings, poll_interval=0.1)
+    monkeypatch.setattr(watcher._stop, "wait", lambda _seconds: False)
+    monkeypatch.setattr(watcher, "watch", lambda _folder: watched.set())
+    watcher.start(settings.sync_dir)
+    try:
+        assert asked.wait(2)
+        assert not watched.is_set()
+        allowed.set()
+        assert watched.wait(2)
+    finally:
+        watcher.stop()
+
+
+def test_a_denied_folder_does_not_empty_the_index(settings, embedded) -> None:
+    from cogdex.sync.worker import _db, reconcile
+
+    note = settings.sync_dir / "note.txt"
+    note.write_text("vaccination record")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+        before = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        assert before == 1
+        settings.sync_dir.chmod(0)
+        try:
+            with pytest.raises(PermissionError):
+                reconcile(conn, settings, settings.sync_dir)
+        finally:
+            settings.sync_dir.chmod(0o755)
+        assert conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == before

@@ -1,0 +1,6 @@
+FRONT RANGE HEALTH HMO
+Subscriber: Marcus Bellamy
+Member ID: FRH-55201873
+Primary care copay: $25
+Specialist copay: $55
+Includes telehealth

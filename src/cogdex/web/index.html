@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cogdex</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <img class="brand-mark" src="./favicon.svg" alt="" />
+          <span class="brand-name">Cogdex</span>
+        </div>
+
+        <nav class="nav">
+          <button class="nav-item" data-view="chat" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/></svg>
+            Chat
+          </button>
+          <button class="nav-item" data-view="memory" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>
+            Memory &amp; Index
+          </button>
+          <button class="nav-item" data-view="setup" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>
+            Setup
+          </button>
+        </nav>
+
+        <div class="section-label">Session</div>
+        <div class="session">
+          <div class="session-row">
+            <span>Documents</span><b id="side-docs">—</b>
+          </div>
+          <div class="session-row">
+            <span>Chunks</span><b id="side-chunks">—</b>
+          </div>
+          <div class="session-row">
+            <span>Memory</span><b id="side-facts">—</b>
+          </div>
+        </div>
+
+        <div class="sync-card">
+          <svg class="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15 6.7L3 16M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 4v4h-4M3 20v-4h4"/></svg>
+          <div>
+            <div class="sync-title">Sync status</div>
+            <div class="sync-sub" id="sync-sub">Ready for input</div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <h1 id="view-title">Chat</h1>
+          <span class="badge" id="conn-badge" data-state="pending">Connecting</span>
+          <div class="topbar-right">
+            <button class="icon-btn" id="new-chat-btn" type="button" title="New chat" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button class="icon-btn" id="refresh-btn" type="button" title="Refresh">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15 6.7L3 16M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 4v4h-4M3 20v-4h4"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Chat -->
+        <section class="view" id="view-chat">
+          <div class="thread" id="thread">
+            <div class="system-pill" id="engine-pill">
+              <span class="dot"></span><span id="engine-text">Connecting to local engine…</span>
+            </div>
+          </div>
+
+          <div class="composer">
+            <div class="composer-chips">
+              <span class="chip" id="sync-chip">~/Documents/Cogdex_Sync</span>
+              <span class="chip ghost" id="model-chip">On this Mac</span>
+            </div>
+            <form class="composer-box" id="ask-form">
+              <input
+                id="question"
+                type="text"
+                autocomplete="off"
+                placeholder="Ask Cogdex anything about your files…"
+              />
+              <button class="send" id="send-btn" type="submit" title="Send">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              </button>
+            </form>
+            <div class="composer-hint">Enter to send · Follow-ups keep this thread’s context</div>
+          </div>
+        </section>
+
+        <!-- Memory & Index -->
+        <section class="view" id="view-memory">
+          <div class="page">
+            <div class="page-head">
+              <div>
+                <h2>Memory &amp; Index</h2>
+                <p>
+                  Browse indexed files, and tell Cogdex things to always remember —
+                  like a blood type or a preferred name.
+                </p>
+              </div>
+            </div>
+
+            <div class="tabs">
+              <button class="tab active" data-tab="semantic" type="button">Files</button>
+              <button class="tab" data-tab="episodic" type="button">Memory</button>
+            </div>
+
+            <!-- Semantic -->
+            <div class="tab-panel active" id="tab-semantic">
+              <div class="toolbar">
+                <input id="ingest-path" type="text" placeholder="Path to a file or folder to index…" />
+                <button class="btn" id="ingest-btn" type="button">Ingest</button>
+                <button class="btn subtle" id="reindex-btn" type="button">Rebuild index</button>
+                <button class="btn danger" id="clear-index-btn" type="button">Clear index</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Filename</th>
+                      <th class="num">Chunks</th>
+                      <th>Indexed at</th>
+                      <th class="right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="documents-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Memory notes (stored as subject / predicate / object under the hood) -->
+            <div class="tab-panel" id="tab-episodic">
+              <div class="toolbar">
+                <input id="fact-subject" type="text" placeholder="About (e.g. Dylan)" />
+                <input id="fact-predicate" type="text" placeholder="Label (e.g. blood type)" />
+                <input id="fact-object" type="text" placeholder="Value (e.g. O+)" />
+                <button class="btn" id="remember-btn" type="button">Remember</button>
+                <button class="btn danger" id="forget-all-btn" type="button">Clear all</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th class="num">#</th>
+                      <th>About</th>
+                      <th>Label</th>
+                      <th>Value</th>
+                      <th class="right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="facts-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Setup -->
+        <section class="view" id="view-setup">
+          <div class="page narrow">
+            <div class="card">
+              <div class="card-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>
+              </div>
+              <h2>On this Mac</h2>
+              <p class="muted">Your files stay here. Cogdex does not send them anywhere.</p>
+
+              <div class="steps" id="setup-steps"></div>
+
+              <div class="kv" id="setup-kv"></div>
+
+              <div class="card-actions">
+                <button class="btn" id="setup-refresh" type="button">Check again</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+
+    <dialog id="token-dialog">
+      <form method="dialog" class="token-form" id="token-form">
+        <h3>Couldn’t connect</h3>
+        <p>
+          Quit Cogdex and open it again. Setup will continue on its own.
+        </p>
+        <input id="token-input" type="text" placeholder="Paste key (advanced)…" autocomplete="off" />
+        <div class="token-actions">
+          <button class="btn" value="save" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

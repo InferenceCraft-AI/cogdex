@@ -1,0 +1,13 @@
+HILL COUNTRY HARDWARE
+Sales receipt
+
+Date  22 October 2026
+Sold to  Maya Rivera
+
+Ladder  $64.00
+Work gloves  $15.99
+Subtotal  $79.99
+Sales tax  $6.48
+TOTAL  $86.47
+
+Card  Harbor Bank Visa ending 4419. This is a fictional receipt for the test set.

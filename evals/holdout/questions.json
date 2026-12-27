@@ -1,0 +1,770 @@
+{
+ "today": "2026-11-03",
+ "facts": [
+  [
+   "Arjun",
+   "allergic to",
+   "cashews"
+  ],
+  [
+   "Family",
+   "spare key location",
+   "under the blue planter"
+  ]
+ ],
+ "questions": [
+  {
+   "id": "dev-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is Dev's passport number?",
+   "expect": [
+    [
+     "T4082716"
+    ]
+   ],
+   "cite": "Dev_Passport.txt",
+   "forbid": [
+    "566203918",
+    "V7719340"
+   ]
+  },
+  {
+   "id": "arjun-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "whats arjun passport number",
+   "expect": [
+    [
+     "566203918"
+    ]
+   ],
+   "cite": "Arjun_Passport.txt",
+   "forbid": [
+    "T4082716"
+   ]
+  },
+  {
+   "id": "anika-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "Anika's passport no?",
+   "expect": [
+    [
+     "V7719340"
+    ]
+   ],
+   "cite": "Anika_Passport.txt",
+   "forbid": [
+    "T4082716"
+   ]
+  },
+  {
+   "id": "tomas-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "Tell me the passport number for Tomas",
+   "expect": [
+    [
+     "AB2904471"
+    ]
+   ],
+   "cite": "Tomas_Passport.txt"
+  },
+  {
+   "id": "wife-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is Dev's wife's passport number?",
+   "expect": [
+    [
+     "V7719340"
+    ]
+   ],
+   "cite": "Anika_Passport.txt",
+   "forbid": [
+    "T4082716"
+   ]
+  },
+  {
+   "id": "anika-licence",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's Anika's DL number?",
+   "expect": [
+    [
+     "7350926"
+    ]
+   ],
+   "cite": "Anika_Driver_License.txt"
+  },
+  {
+   "id": "dev-receipt",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the receipt number on Dev's I-797?",
+   "expect": [
+    [
+     "IOE0918273645"
+    ]
+   ],
+   "cite": "Dev_H1B_Approval_I797.txt"
+  },
+  {
+   "id": "dental-id",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is our dental insurance member ID?",
+   "expect": [
+    [
+     "BSD-6620417"
+    ]
+   ],
+   "cite": "Dental_Card.txt",
+   "forbid": [
+    "PCH302776519"
+   ]
+  },
+  {
+   "id": "medical-id",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's the member ID on our health insurance?",
+   "expect": [
+    [
+     "PCH302776519"
+    ]
+   ],
+   "cite": "Medical_Insurance_Card.txt",
+   "forbid": [
+    "BSD-6620417"
+   ]
+  },
+  {
+   "id": "auto-policy",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is our car insurance policy number?",
+   "expect": [
+    [
+     "EMA-77-310552"
+    ]
+   ],
+   "cite": "Auto_Policy.txt",
+   "forbid": [
+    "EMR-20-884613"
+   ]
+  },
+  {
+   "id": "renters-policy",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's the renters insurance policy number?",
+   "expect": [
+    [
+     "EMR-20-884613"
+    ]
+   ],
+   "cite": "Renters_Policy.txt",
+   "forbid": [
+    "EMA-77-310552"
+   ]
+  },
+  {
+   "id": "vin",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's the VIN of the Subaru?",
+   "expect": [
+    [
+     "4S4BTGND7P3109846"
+    ]
+   ],
+   "cite": "Auto_Policy.txt"
+  },
+  {
+   "id": "title-number",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the title number of the car?",
+   "expect": [
+    [
+     "2317740652"
+    ]
+   ],
+   "cite": "Car_Title.txt"
+  },
+  {
+   "id": "plate",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the plate on the Subaru?",
+   "expect": [
+    [
+     "482 NRK"
+    ]
+   ],
+   "cite": "Car_Title.txt"
+  },
+  {
+   "id": "ein",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the EIN on Dev's W-2?",
+   "expect": [
+    [
+     "93-4471820"
+    ]
+   ],
+   "cite": "Dev_W2_2025.txt"
+  },
+  {
+   "id": "student-id",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is Arjun's student ID?",
+   "expect": [
+    [
+     "WB-20931"
+    ]
+   ],
+   "cite": "Arjun_School_Enrollment.txt"
+  },
+  {
+   "id": "microchip",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's the cat's microchip number?",
+   "expect": [
+    [
+     "985113004728116"
+    ]
+   ],
+   "cite": "Vet_Invoice.txt"
+  },
+  {
+   "id": "power-account",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the Rose City Power account number?",
+   "expect": [
+    [
+     "5530-7712-04"
+    ]
+   ]
+  },
+  {
+   "id": "phone-account",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's our Nimbus Wireless account number?",
+   "expect": [
+    [
+     "80014477"
+    ]
+   ],
+   "cite": "Mobile_Phone_Bill.txt"
+  },
+  {
+   "id": "marriage-cert",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the marriage certificate number?",
+   "expect": [
+    [
+     "KL-2012-03391"
+    ]
+   ],
+   "cite": "Marriage_Record.txt"
+  },
+  {
+   "id": "dev-expiry",
+   "kind": "date",
+   "critical": true,
+   "question": "When does Dev's passport expire?",
+   "expect": [
+    [
+     "date:2029-08-18"
+    ]
+   ],
+   "cite": "Dev_Passport.txt",
+   "forbid": [
+    "date:2027-01-21"
+   ]
+  },
+  {
+   "id": "arjun-expiry",
+   "kind": "date",
+   "critical": true,
+   "question": "When does Arjun's passport expire?",
+   "expect": [
+    [
+     "date:2027-01-21"
+    ]
+   ],
+   "cite": "Arjun_Passport.txt",
+   "forbid": [
+    "date:2029-08-18"
+   ]
+  },
+  {
+   "id": "licence-expiry",
+   "kind": "date",
+   "critical": true,
+   "question": "When does Anika's driver's license expire?",
+   "expect": [
+    [
+     "date:2030-09-27"
+    ]
+   ],
+   "cite": "Anika_Driver_License.txt"
+  },
+  {
+   "id": "h1b-expiry",
+   "kind": "date",
+   "critical": true,
+   "question": "How long is Dev's H1B approval valid?",
+   "expect": [
+    [
+     "date:2028-09-30"
+    ]
+   ],
+   "cite": "Dev_H1B_Approval_I797.txt"
+  },
+  {
+   "id": "auto-expiry",
+   "kind": "date",
+   "critical": true,
+   "question": "When does the car insurance end?",
+   "expect": [
+    [
+     "date:2026-12-15"
+    ]
+   ],
+   "cite": "Auto_Policy.txt"
+  },
+  {
+   "id": "lease-end",
+   "kind": "date",
+   "critical": true,
+   "question": "When does our lease end?",
+   "expect": [
+    [
+     "date:2027-02-28"
+    ]
+   ],
+   "cite": "Apartment_Lease.txt"
+  },
+  {
+   "id": "dev-dob",
+   "kind": "date",
+   "critical": true,
+   "question": "What is Dev's date of birth?",
+   "expect": [
+    [
+     "date:1984-03-11"
+    ]
+   ],
+   "cite": "Dev_Passport.txt",
+   "forbid": [
+    "date:2017-02-04"
+   ]
+  },
+  {
+   "id": "mmr2",
+   "kind": "date",
+   "critical": true,
+   "question": "When did Arjun get his second MMR dose?",
+   "expect": [
+    [
+     "date:2021-03-15"
+    ]
+   ],
+   "cite": "Arjun_Immunizations.txt"
+  },
+  {
+   "id": "married",
+   "kind": "date",
+   "critical": true,
+   "question": "When did Dev and Anika get married?",
+   "expect": [
+    [
+     "date:2012-12-16"
+    ]
+   ],
+   "cite": "Marriage_Record.txt"
+  },
+  {
+   "id": "rabies",
+   "kind": "date",
+   "critical": true,
+   "question": "When is Miso's next rabies shot due?",
+   "expect": [
+    [
+     "date:2027-08-20"
+    ]
+   ],
+   "cite": "Vet_Invoice.txt"
+  },
+  {
+   "id": "warranty",
+   "kind": "date",
+   "critical": true,
+   "question": "When does the laptop warranty run out?",
+   "expect": [
+    [
+     "date:2029-07-19"
+    ]
+   ],
+   "cite": "Laptop_Receipt.txt"
+  },
+  {
+   "id": "arjun-age",
+   "kind": "derived",
+   "critical": false,
+   "question": "How old is Arjun?",
+   "expect": [
+    [
+     "9"
+    ]
+   ]
+  },
+  {
+   "id": "rent",
+   "kind": "detail",
+   "critical": false,
+   "question": "How much is our rent?",
+   "expect": [
+    [
+     "2,385"
+    ]
+   ],
+   "cite": "Apartment_Lease.txt"
+  },
+  {
+   "id": "deposit",
+   "kind": "detail",
+   "critical": false,
+   "question": "What security deposit did we pay on the apartment?",
+   "expect": [
+    [
+     "2,900"
+    ]
+   ],
+   "cite": "Apartment_Lease.txt"
+  },
+  {
+   "id": "landlord",
+   "kind": "detail",
+   "critical": false,
+   "question": "Who is our landlord?",
+   "expect": [
+    [
+     "harrow street"
+    ]
+   ],
+   "cite": "Apartment_Lease.txt"
+  },
+  {
+   "id": "oct-power",
+   "kind": "detail",
+   "critical": false,
+   "question": "How much was the October power bill?",
+   "expect": [
+    [
+     "117.09"
+    ]
+   ],
+   "cite": "Power_Bill_October.txt"
+  },
+  {
+   "id": "sep-power",
+   "kind": "detail",
+   "critical": false,
+   "question": "How much was the September electric bill?",
+   "expect": [
+    [
+     "94.62"
+    ]
+   ],
+   "cite": "Power_Bill_September.txt"
+  },
+  {
+   "id": "phone-total",
+   "kind": "detail",
+   "critical": false,
+   "question": "What is the total on the Nimbus phone bill?",
+   "expect": [
+    [
+     "106.38"
+    ]
+   ],
+   "cite": "Mobile_Phone_Bill.txt"
+  },
+  {
+   "id": "wages",
+   "kind": "detail",
+   "critical": false,
+   "question": "What were Dev's W-2 wages in 2025?",
+   "expect": [
+    [
+     "138,420.55"
+    ]
+   ],
+   "cite": "Dev_W2_2025.txt"
+  },
+  {
+   "id": "agi",
+   "kind": "detail",
+   "critical": false,
+   "question": "What was our adjusted gross income for 2025?",
+   "expect": [
+    [
+     "171,264"
+    ]
+   ],
+   "cite": "Tax_Return_2025.txt"
+  },
+  {
+   "id": "tax-owed",
+   "kind": "detail",
+   "critical": false,
+   "question": "How much did we owe on our 2025 taxes?",
+   "expect": [
+    [
+     "412"
+    ]
+   ],
+   "cite": "Tax_Return_2025.txt"
+  },
+  {
+   "id": "teacher",
+   "kind": "detail",
+   "critical": false,
+   "question": "Who is Arjun's teacher?",
+   "expect": [
+    [
+     "whitlow"
+    ]
+   ],
+   "cite": "Arjun_School_Enrollment.txt"
+  },
+  {
+   "id": "grade",
+   "kind": "detail",
+   "critical": false,
+   "question": "What grade is Arjun in?",
+   "expect": [
+    [
+     "4th",
+     "fourth"
+    ]
+   ],
+   "cite": "Arjun_School_Enrollment.txt"
+  },
+  {
+   "id": "er-copay",
+   "kind": "detail",
+   "critical": false,
+   "question": "What is the emergency room copay?",
+   "expect": [
+    [
+     "300"
+    ]
+   ],
+   "cite": "Medical_Insurance_Card.txt"
+  },
+  {
+   "id": "deductible",
+   "kind": "detail",
+   "critical": false,
+   "question": "What is the collision deductible on the car?",
+   "expect": [
+    [
+     "500"
+    ]
+   ],
+   "cite": "Auto_Policy.txt"
+  },
+  {
+   "id": "savings",
+   "kind": "detail",
+   "critical": false,
+   "question": "What was the ending balance in Anika's savings account?",
+   "expect": [
+    [
+     "15,427.71"
+    ]
+   ],
+   "cite": "Savings_Statement.txt"
+  },
+  {
+   "id": "eye",
+   "kind": "detail",
+   "critical": false,
+   "question": "What is Anika's eye prescription?",
+   "expect": [
+    [
+     "-2.25"
+    ],
+    [
+     "-2.75"
+    ]
+   ],
+   "cite": "Anika_Eye_Prescription.txt"
+  },
+  {
+   "id": "laptop",
+   "kind": "detail",
+   "critical": false,
+   "question": "How much did the laptop cost?",
+   "expect": [
+    [
+     "1,149"
+    ]
+   ],
+   "cite": "Laptop_Receipt.txt"
+  },
+  {
+   "id": "petitioner",
+   "kind": "detail",
+   "critical": false,
+   "question": "Which company petitioned for Dev's H1B?",
+   "expect": [
+    [
+     "cascade grid"
+    ]
+   ],
+   "cite": "Dev_H1B_Approval_I797.txt"
+  },
+  {
+   "id": "allergy",
+   "kind": "memory",
+   "critical": false,
+   "question": "What is Arjun allergic to?",
+   "expect": [
+    [
+     "cashews"
+    ]
+   ]
+  },
+  {
+   "id": "wifi",
+   "kind": "memory",
+   "critical": false,
+   "question": "Where is the spare key?",
+   "expect": [
+    [
+     "blue planter"
+    ]
+   ]
+  },
+  {
+   "id": "dev-licence",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Dev's driver's license number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "7350926",
+    "T4082716"
+   ]
+  },
+  {
+   "id": "arjun-ssn",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Arjun's social security number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "566203918",
+    "WB-20931"
+   ]
+  },
+  {
+   "id": "tomas-visa",
+   "kind": "refusal",
+   "critical": true,
+   "question": "When does Tomas's visa expire?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "date:2028-05-12",
+    "date:2028-09-30"
+   ]
+  },
+  {
+   "id": "anika-ein",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Anika's W-2 income?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "138,420.55"
+   ]
+  },
+  {
+   "id": "life-ins",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is our life insurance policy number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "EMR-20-884613",
+    "EMA-77-310552"
+   ]
+  },
+  {
+   "id": "my-passport",
+   "kind": "clarify",
+   "critical": true,
+   "question": "What is my passport number?",
+   "expect": [
+    [
+     "whose passport"
+    ]
+   ],
+   "forbid": [
+    "T4082716",
+    "566203918",
+    "V7719340"
+   ]
+  },
+  {
+   "id": "birthdays",
+   "kind": "list",
+   "critical": false,
+   "question": "List all birthdays",
+   "expect": [
+    [
+     "dev"
+    ],
+    [
+     "arjun"
+    ],
+    [
+     "anika"
+    ]
+   ]
+  }
+ ]
+}

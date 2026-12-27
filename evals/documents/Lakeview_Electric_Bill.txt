@@ -1,0 +1,77 @@
+UTILITY BILLING SOURCE LAYOUT
+ELECTRIC BILL
+Lakeview Energy | FVT-ELEC-118 | synthetic electricity statement
+ACCOUNT
+FVT-ELEC-118
+BILL DATE
+2026-07-18
+DUE DATE
+2026-08-08
+PROPERTY REF
+FVT-PROP-118
+SERVICE ADDRESS
+118 Fixture Lane, Lakeview, OR 97000
+SERVICE PERIOD
+2026-06-15 to 2026-07-14
+METER
+EL-MTR-8042
+CURRENCY
+USD
+AMOUNT DUE AND PAYMENT STUB
+CURRENT BALANCE DUE
+$155.44
+PAY BY
+2026-08-08
+AMOUNT ENCLOSED
+__________
+ACCOUNT TO QUOTE
+FVT-ELEC-118
+METER READS
+Meter
+Previous
+Current
+Usage
+Unit
+EL-MTR-8042
+14,280
+15,100
+820
+kWh
+CHARGE BREAKDOWN
+Charge
+Quantity
+Unit
+Rate
+Amount
+Electric supply
+820
+kWh
+$0.1185
+$97.17
+Distribution
+820
+kWh
+$0.0410
+$33.62
+Monthly service fee
+1
+bill
+$12.50
+$12.50
+Environmental program charge
+1
+bill
+$4.75
+$4.75
+Sales tax (5% of $148.04)
+$148.04
+taxable
+5%
+$7.40
+ELECTRIC BILL TOTAL
+$155.44
+PAYMENT STATUS
+Not paid - specimen only
+Electric bill geometry includes account summary, payment stub, meter readings and itemized fees. No provider account, payment instruction or meter identity is real.
+Synthetic source layout - all parties, identifiers, amounts and signatures are invented; no official logo, seal, QR, checksum or filing.
+1

@@ -1,0 +1,195 @@
+"""Pending field confirmations. Confirmed rows become episodic facts."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from cogdex.extract import ExtractedField, Extraction, extract
+from cogdex.memory.episodic import DOC_SOURCE, EpisodicMemory, Fact
+
+
+@dataclass(frozen=True)
+class Review:
+    id: int
+    path: str
+    kind: str
+    subject: str
+    status: str
+    fields: list[ExtractedField]
+    created_at: str
+
+    @property
+    def name(self) -> str:
+        return Path(self.path).name
+
+
+def _row(row: sqlite3.Row) -> Review:
+    raw = json.loads(row["fields"])
+    fields = [ExtractedField(item["predicate"], item["object"]) for item in raw]
+    return Review(
+        id=row["id"],
+        path=row["path"],
+        kind=row["kind"],
+        subject=row["subject"],
+        status=row["status"],
+        fields=fields,
+        created_at=row["created_at"],
+    )
+
+
+def _fields_json(fields: list[ExtractedField] | tuple[ExtractedField, ...]) -> str:
+    return json.dumps([{"predicate": f.predicate, "object": f.object} for f in fields])
+
+
+def upsert_from_text(conn: sqlite3.Connection, path: str, text: str) -> Review | None:
+    """Create or refresh a pending review when the file has confirmable fields.
+
+    A dismissed or confirmed review is left alone unless the extracted fields
+    changed — a re-scan of the same card should not nag, a renewed passport should.
+    """
+    found = extract(path, text)
+    if found is None:
+        return None
+    return upsert(conn, found)
+
+
+def upsert(conn: sqlite3.Connection, found: Extraction) -> Review | None:
+    payload = _fields_json(found.fields)
+    existing = conn.execute(
+        "SELECT id, status, fields FROM reviews WHERE path = ?", (found.path,)
+    ).fetchone()
+    if existing:
+        if existing["fields"] == payload and existing["status"] != "pending":
+            return None
+        conn.execute(
+            """
+            UPDATE reviews
+            SET kind = ?, subject = ?, status = 'pending', fields = ?,
+                created_at = datetime('now'), resolved_at = NULL
+            WHERE id = ?
+            """,
+            (found.kind, found.subject, payload, existing["id"]),
+        )
+        review_id = existing["id"]
+    else:
+        cursor = conn.execute(
+            """
+            INSERT INTO reviews (path, kind, subject, status, fields)
+            VALUES (?, ?, ?, 'pending', ?)
+            """,
+            (found.path, found.kind, found.subject, payload),
+        )
+        review_id = cursor.lastrowid or 0
+    return get(conn, review_id)
+
+
+def get(conn: sqlite3.Connection, review_id: int) -> Review | None:
+    row = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
+    return _row(row) if row else None
+
+
+def list_reviews(conn: sqlite3.Connection, status: str | None = "pending") -> list[Review]:
+    if status:
+        rows = conn.execute(
+            "SELECT * FROM reviews WHERE status = ? ORDER BY created_at DESC",
+            (status,),
+        ).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM reviews ORDER BY created_at DESC").fetchall()
+    return [_row(row) for row in rows]
+
+
+def _resolved(path: Path) -> Path:
+    return path.expanduser().resolve()
+
+
+def pending_under(conn: sqlite3.Connection, root: Path) -> list[Review]:
+    """Pending reviews for ``root`` itself, or every file under it."""
+    root = _resolved(root)
+    pending = list_reviews(conn, status="pending")
+    matched: list[Review] = []
+    for item in pending:
+        location = _resolved(Path(item.path))
+        if location == root or root in location.parents:
+            matched.append(item)
+    return matched
+
+
+def backfill(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review]:
+    """Queue reviews for indexed documents that have never been confirmed."""
+    known = {row["path"] for row in conn.execute("SELECT path FROM reviews")}
+    created: list[Review] = []
+    for path, text in documents.items():
+        if path in known:
+            continue
+        review = upsert_from_text(conn, path, text)
+        if review:
+            created.append(review)
+    return created
+
+
+def confirm(
+    conn: sqlite3.Connection,
+    review_id: int,
+    subject: str,
+    fields: list[ExtractedField],
+) -> list[dict]:
+    """Write the chosen fields as facts. Unselected or empty values are skipped."""
+    review = get(conn, review_id)
+    if review is None:
+        raise KeyError(review_id)
+    if review.status != "pending":
+        raise ValueError(f"Review {review_id} is already {review.status}")
+
+    about = subject.strip()
+    if not about:
+        raise ValueError("A name is required to save these values")
+
+    memory = EpisodicMemory(conn)
+    saved: list[dict] = []
+    for field in fields:
+        predicate = field.predicate.strip()
+        value = field.object.strip()
+        if not predicate or not value:
+            continue
+        fact_id = memory.remember_replacing(
+            Fact(
+                subject=about,
+                predicate=predicate,
+                object=value,
+                # The document, not the review: reviews are dropped on Rebuild,
+                # and deleting the file must still find these to forget them.
+                source_msg_id=f"{DOC_SOURCE}{review.path}",
+            )
+        )
+        saved.append(
+            {"id": fact_id, "subject": about, "predicate": predicate, "object": value}
+        )
+
+    conn.execute(
+        """
+        UPDATE reviews
+        SET subject = ?, status = 'confirmed', fields = ?, resolved_at = datetime('now')
+        WHERE id = ?
+        """,
+        (about, _fields_json(fields), review_id),
+    )
+    return saved
+
+
+def dismiss(conn: sqlite3.Connection, review_id: int) -> bool:
+    review = get(conn, review_id)
+    if review is None:
+        return False
+    conn.execute(
+        "UPDATE reviews SET status = 'dismissed', resolved_at = datetime('now') WHERE id = ?",
+        (review_id,),
+    )
+    return True
+
+
+def clear(conn: sqlite3.Connection) -> int:
+    return conn.execute("DELETE FROM reviews").rowcount

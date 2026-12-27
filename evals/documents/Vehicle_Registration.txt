@@ -1,0 +1,13 @@
+TEXAS DEPARTMENT OF MOTOR VEHICLES
+Vehicle registration receipt
+
+Owner  Sam Rivera
+Address  418 Juniper Lane, Austin, TX 78704
+Plate  RVR 4418
+VIN  7FARW2H91KE012345
+Year / make  2021 Toyota RAV4
+Expiration date  04/30/2027
+Registration fee  $76.50
+County  Travis
+
+This is a fictional registration for the test set.

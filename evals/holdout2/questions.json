@@ -1,0 +1,441 @@
+{
+ "today": "2026-11-03",
+ "facts": [],
+ "questions": [
+  {
+   "id": "marcus-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "Marcus's passport number please",
+   "expect": [
+    [
+     "590117342"
+    ]
+   ],
+   "cite": "Marcus_Passport.txt",
+   "forbid": [
+    "CHA0482219"
+   ]
+  },
+  {
+   "id": "wife-passport",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is Marcus's wife's passport number?",
+   "expect": [
+    [
+     "CHA0482219"
+    ]
+   ],
+   "cite": "Ingrid_Passport.txt",
+   "forbid": [
+    "590117342"
+   ]
+  },
+  {
+   "id": "husband-licence",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is Ingrid's husband's driver's license number?",
+   "expect": [
+    [
+     "19-204-6673"
+    ]
+   ],
+   "cite": "Marcus_Drivers_License.txt"
+  },
+  {
+   "id": "wife-expiry",
+   "kind": "date",
+   "critical": true,
+   "question": "When does Marcus's wife's passport expire?",
+   "expect": [
+    [
+     "date:2030-06-17"
+    ]
+   ],
+   "cite": "Ingrid_Passport.txt",
+   "forbid": [
+    "date:2031-11-02"
+   ]
+  },
+  {
+   "id": "nora-file",
+   "kind": "identifier",
+   "critical": true,
+   "question": "state file number on Nora's birth certificate?",
+   "expect": [
+    [
+     "105-2015-044817"
+    ]
+   ],
+   "cite": "Nora_Birth_Certificate.txt"
+  },
+  {
+   "id": "uscis",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the USCIS number on Ingrid's green card?",
+   "expect": [
+    [
+     "218-604-977"
+    ]
+   ],
+   "cite": "Ingrid_Green_Card.txt"
+  },
+  {
+   "id": "vision-id",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is our vision insurance member ID?",
+   "expect": [
+    [
+     "LV-0093118"
+    ]
+   ],
+   "cite": "Vision_Plan.txt",
+   "forbid": [
+    "GDH4471902",
+    "FRH-55201873"
+   ]
+  },
+  {
+   "id": "dental-id",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's our dental insurance member ID?",
+   "expect": [
+    [
+     "GDH4471902"
+    ]
+   ],
+   "cite": "Family_Dental.txt",
+   "forbid": [
+    "LV-0093118",
+    "FRH-55201873"
+   ]
+  },
+  {
+   "id": "health-id",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's our health insurance member ID?",
+   "expect": [
+    [
+     "FRH-55201873"
+    ]
+   ],
+   "cite": "Health_Plan.txt",
+   "forbid": [
+    "LV-0093118",
+    "GDH4471902"
+   ]
+  },
+  {
+   "id": "ein",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's the EIN on Marcus's W-2?",
+   "expect": [
+    [
+     "84-2093377"
+    ]
+   ],
+   "cite": "Marcus_W2.txt"
+  },
+  {
+   "id": "plate",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the Volvo's plate?",
+   "expect": [
+    [
+     "318 QLD"
+    ]
+   ],
+   "cite": "Car_Registration.txt"
+  },
+  {
+   "id": "vin",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What is the VIN on the Volvo?",
+   "expect": [
+    [
+     "YV4A22RK5L1530948"
+    ]
+   ],
+   "cite": "Car_Registration.txt"
+  },
+  {
+   "id": "gym",
+   "kind": "identifier",
+   "critical": true,
+   "question": "What's Ingrid's gym membership number?",
+   "expect": [
+    [
+     "ILG-7702"
+    ]
+   ],
+   "cite": "Gym_Membership.txt"
+  },
+  {
+   "id": "green-valid",
+   "kind": "date",
+   "critical": true,
+   "question": "How long is Ingrid's green card valid?",
+   "expect": [
+    [
+     "date:2033-04-11"
+    ]
+   ],
+   "cite": "Ingrid_Green_Card.txt"
+  },
+  {
+   "id": "roof-valid",
+   "kind": "date",
+   "critical": true,
+   "question": "How long is the roof warranty good for?",
+   "expect": [
+    [
+     "date:2034-09-14"
+    ]
+   ],
+   "cite": "Roof_Warranty.txt"
+  },
+  {
+   "id": "licence-valid",
+   "kind": "date",
+   "critical": true,
+   "question": "How long is Marcus's license valid?",
+   "expect": [
+    [
+     "date:2028-08-09"
+    ]
+   ],
+   "cite": "Marcus_Drivers_License.txt"
+  },
+  {
+   "id": "nora-born",
+   "kind": "date",
+   "critical": true,
+   "question": "When was Nora born?",
+   "expect": [
+    [
+     "date:2015-11-30"
+    ]
+   ],
+   "cite": "Nora_Birth_Certificate.txt"
+  },
+  {
+   "id": "nora-age",
+   "kind": "derived",
+   "critical": false,
+   "question": "How old is Nora?",
+   "expect": [
+    [
+     "10"
+    ]
+   ]
+  },
+  {
+   "id": "salary",
+   "kind": "detail",
+   "critical": false,
+   "question": "What is Ingrid's salary?",
+   "expect": [
+    [
+     "134,500"
+    ]
+   ],
+   "cite": "Ingrid_Employment_Letter.txt"
+  },
+  {
+   "id": "wages",
+   "kind": "detail",
+   "critical": false,
+   "question": "What were Marcus's W-2 wages?",
+   "expect": [
+    [
+     "121,077.40"
+    ]
+   ],
+   "cite": "Marcus_W2.txt"
+  },
+  {
+   "id": "company",
+   "kind": "detail",
+   "critical": false,
+   "question": "Which company offered Ingrid a job?",
+   "expect": [
+    [
+     "bristlecone"
+    ]
+   ],
+   "cite": "Ingrid_Employment_Letter.txt"
+  },
+  {
+   "id": "teacher",
+   "kind": "detail",
+   "critical": false,
+   "question": "Who teaches Nora piano?",
+   "expect": [
+    [
+     "celia marsh"
+    ]
+   ],
+   "cite": "Nora_Piano_Contract.txt"
+  },
+  {
+   "id": "water",
+   "kind": "detail",
+   "critical": false,
+   "question": "How much is the water bill?",
+   "expect": [
+    [
+     "61.27"
+    ]
+   ],
+   "cite": "Water_Bill.txt"
+  },
+  {
+   "id": "copay",
+   "kind": "detail",
+   "critical": false,
+   "question": "What's the specialist copay?",
+   "expect": [
+    [
+     "55"
+    ]
+   ],
+   "cite": "Health_Plan.txt"
+  },
+  {
+   "id": "roof-cost",
+   "kind": "detail",
+   "critical": false,
+   "question": "What did the roof cost?",
+   "expect": [
+    [
+     "18,460"
+    ]
+   ],
+   "cite": "Roof_Warranty.txt"
+  },
+  {
+   "id": "mother",
+   "kind": "detail",
+   "critical": false,
+   "question": "What is Nora's mother's name?",
+   "expect": [
+    [
+     "ingrid"
+    ]
+   ],
+   "cite": "Nora_Birth_Certificate.txt"
+  },
+  {
+   "id": "ingrid-w2",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What were Ingrid's W-2 wages?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "121,077.40"
+   ]
+  },
+  {
+   "id": "nora-passport",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Nora's passport number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "590117342",
+    "CHA0482219",
+    "105-2015-044817"
+   ]
+  },
+  {
+   "id": "ingrid-licence",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Ingrid's driver's license number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "19-204-6673"
+   ]
+  },
+  {
+   "id": "marcus-green",
+   "kind": "refusal",
+   "critical": true,
+   "question": "When does Marcus's green card expire?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "date:2033-04-11"
+   ]
+  },
+  {
+   "id": "marcus-gym",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Marcus's gym membership number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "ILG-7702"
+   ]
+  },
+  {
+   "id": "daughter-passport",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Marcus's daughter's passport number?",
+   "expect": [
+    [
+     "refusal"
+    ]
+   ],
+   "forbid": [
+    "590117342",
+    "CHA0482219"
+   ]
+  },
+  {
+   "id": "unknown",
+   "kind": "refusal",
+   "critical": true,
+   "question": "What is Zelda's passport number?",
+   "expect": [
+    [
+     "refusal",
+     "don't know who"
+    ]
+   ],
+   "forbid": [
+    "590117342",
+    "CHA0482219"
+   ]
+  }
+ ]
+}

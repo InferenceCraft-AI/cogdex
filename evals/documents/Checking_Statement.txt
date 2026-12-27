@@ -1,0 +1,17 @@
+HARBOR BANK
+Checking account statement
+
+Account holders  Sam Rivera and Maya Rivera
+Account number  4402188336
+Statement period  1 October 2026 through 31 October 2026
+
+Opening balance  $5,140.22
+Payroll deposit  $2,641.18
+Card purchase  $86.47
+Loan payment  $2,286.15
+Utility payment  $60.99
+Utility payment  $94.99
+Grocery  $440.74
+ENDING BALANCE  $4,812.06
+
+This is a fictional bank statement for the test set.

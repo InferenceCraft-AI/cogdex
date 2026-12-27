@@ -1,0 +1,273 @@
+"""Find when each indexed document expires, for the bell and macOS alerts.
+
+Everything here is deterministic: a missed renewal is costly, and the local model
+has already shown it will misread dates it is handed.
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+from collections import Counter
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+from cogdex import travel
+from cogdex.dates import _infer_order, _scan, _settle
+
+# The label and then its date, within a short window: OCR often puts the value on
+# the next line ("Expiration Date\n14OCT2028"), and bilingual passports put a whole
+# French/Spanish label in between.
+_LABEL = re.compile(
+    r"date\s+of\s+expir(?:y|ation)|expir(?:ation|y)\s+date|expires?(?:\s+on)?|\bexp\b\.?\s*:?"
+    r"|valid\s+from\s+\S+\s+(?:to|until|thru|through)|valid\s+(?:until|thru|through|to)|\buntil\b"
+    r"|(?:policy|coverage)\s+period\s*:?\s*\S+\s+(?:to|until|thru|through|-)",
+    re.IGNORECASE,
+)
+_WINDOW = 90
+
+# Government forms print their own paperwork-approval expiry ("OMB No. 1651-0111
+# Expiration Date: 07/31/2025"). That is the form's date, not the holder's.
+_FORM_OMB = re.compile(r"OMB\b[^\n]{0,40}$", re.IGNORECASE)
+# A visa annotation repeats the holder's passport expiry ("PP EXP 09MAR2032").
+_OTHER_DOCUMENT = re.compile(r"(?:\bPP|passport)[^\S\n]*$", re.IGNORECASE)
+
+# Visas print dates with no separators: "14OCT2028".
+_COMPACT = re.compile(r"\b(\d{1,2})\s?([A-Za-z]{3})\s?(\d{4})\b")
+_MONTH_ABBR = {calendar.month_abbr[i].lower(): i for i in range(1, 13)}
+
+# Passport pages carry the checksummed value; nothing on the page overrides it.
+_MRZ_EXPIRY = re.compile(r"Date of expiry:\s*(\d{4})-(\d{2})-(\d{2})")
+
+SOON_DAYS = 180
+
+
+@dataclass(frozen=True)
+class Expiry:
+    path: str
+    name: str
+    kind: str
+    expires_on: date
+
+    def days_left(self, today: date) -> int:
+        return (self.expires_on - today).days
+
+    def status(self, today: date) -> str:
+        days = self.days_left(today)
+        if days < 0:
+            return "expired"
+        return "soon" if days <= SOON_DAYS else "ok"
+
+    def note(self, today: date) -> str | None:
+        """Why this date matters. Passports need six months left to travel."""
+        if self.kind != "Passport":
+            return None
+        days = self.days_left(today)
+        if days < 0:
+            return "This passport has expired. It cannot be used to travel."
+        if days <= SOON_DAYS:
+            return "Many countries require six months of validity to travel."
+        return None
+
+
+def _compact_dates(window: str) -> list[tuple[int, date]]:
+    found = []
+    for m in _COMPACT.finditer(window):
+        month = _MONTH_ABBR.get(m[2].lower())
+        if not month:
+            continue
+        try:
+            found.append((m.start(), date(int(m[3]), month, int(m[1]))))
+        except ValueError:
+            continue
+    return found
+
+
+def _first_date(window: str, order: str | None) -> date | None:
+    candidates = [
+        (start, _settle(resolved, order).primary) for start, _, resolved in _scan(window)
+    ]
+    candidates += _compact_dates(window)
+    return min(candidates)[1] if candidates else None
+
+
+def expiry_date(text: str) -> date | None:
+    """The date a document expires, or None if it states none."""
+    mrz = _MRZ_EXPIRY.search(text)
+    if mrz:
+        return date(int(mrz[1]), int(mrz[2]), int(mrz[3]))
+
+    order = _infer_order(text)
+    found: list[date] = []
+    for m in _LABEL.finditer(text):
+        before = text[max(0, m.start() - 40) : m.start()]
+        if _FORM_OMB.search(before):
+            continue
+        if _OTHER_DOCUMENT.search(before) and not _MRZ_EXPIRY.search(text):
+            continue
+        when = _first_date(text[m.end() : m.end() + _WINDOW], order)
+        if when:
+            found.append(when)
+    if not found:
+        return None
+    # A document repeats its expiry (printed field, stub, tear-off); an unrelated
+    # date caught in a window rarely repeats. Ties go to the later date.
+    counts = Counter(found)
+    return max(counts, key=lambda d: (counts[d], d))
+
+
+def _kind(name: str, text: str) -> str:
+    probe = f"{name} {text[:2000]}".lower()
+    if "i797" in probe or "i-797" in probe or "notice of action" in probe:
+        return "Approval notice (I-797)"
+    if "visa" in probe:
+        return "Visa"
+    if "passport" in probe:
+        return "Passport"
+    if "licence" in probe or "license" in probe:
+        return "Driver's licence"
+    if "insurance" in probe:
+        return "Insurance"
+    return "Document"
+
+
+def _display_name(path: str) -> str:
+    """ "DylanWalter_Hayes_DriversLicence.pdf" -> "Dylan Walter Hayes Drivers Licence"."""
+    spaced = re.sub(r"[_-]+", " ", Path(path).stem)
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", spaced)
+    return re.sub(r"(?<=[a-z]{2})(?=(?:19|20)\d\d\b)", " ", spaced).strip()
+
+
+# "Which of our documents expire in the next 12 months?", "What expires this year?",
+# "Has anything expired?". A question about one named document goes to the model.
+_LISTS_EXPIRIES = re.compile(
+    r"\b(?:which|what|list|show|any|anything|everything|all)\b[^?]*\b(?:expir\w*|renew\w*)",
+    re.IGNORECASE,
+)
+_ONE_DOCUMENT = re.compile(
+    r"\b(?:my|our|the|his|her|their|\w+'s)\s+(?:\w+\s+)?"
+    r"(?:passport|visa|licen[cs]e|card|policy|insurance|certificate)\b",
+    re.IGNORECASE,
+)
+_KIND_WORDS = (
+    (re.compile(r"\bpassports\b", re.IGNORECASE), "Passport"),
+    (re.compile(r"\bvisas\b", re.IGNORECASE), "Visa"),
+    (re.compile(r"\blicen[cs]es\b", re.IGNORECASE), "Driver's licence"),
+    (re.compile(r"\binsurance\b|\bpolicies\b", re.IGNORECASE), "Insurance"),
+)
+_SPAN = re.compile(
+    r"\b(?:next|coming|within(?:\s+the\s+next)?)\s+(\d+|a|one|two|three|six)?\s*"
+    r"(day|week|month|year)s?\b",
+    re.IGNORECASE,
+)
+_WORD_NUMBERS = {"a": 1, "one": 1, "two": 2, "three": 3, "six": 6}
+
+
+def lists_expiries(question: str) -> bool:
+    return bool(_LISTS_EXPIRIES.search(question)) and not _ONE_DOCUMENT.search(question)
+
+
+def _kinds(question: str) -> set[str]:
+    return {kind for pattern, kind in _KIND_WORDS if pattern.search(question)}
+
+
+def _window(question: str, today: date) -> tuple[date | None, str]:
+    """The last day a listing question covers, and how to say it."""
+    if re.search(r"\bthis year\b", question, re.IGNORECASE):
+        return date(today.year, 12, 31), f"by the end of {today.year}"
+    span = _SPAN.search(question)
+    if not span:
+        return None, ""
+    count = span[1] or "1"
+    amount = int(count) if count.isdigit() else _WORD_NUMBERS[count.lower()]
+    unit = span[2].lower()
+    days = {"day": 1, "week": 7, "month": 30, "year": 365}[unit] * amount
+    if unit == "month":
+        month = today.month - 1 + amount
+        year = today.year + month // 12
+        last = min(today.day, calendar.monthrange(year, month % 12 + 1)[1])
+        end = date(year, month % 12 + 1, last)
+    elif unit == "year":
+        try:
+            end = today.replace(year=today.year + amount)
+        except ValueError:  # 29 February
+            end = today.replace(year=today.year + amount, day=28)
+    else:
+        end = date.fromordinal(today.toordinal() + days)
+    plural = unit if amount == 1 else f"{unit}s"
+    return end, f"in the next {amount} {plural}" if amount != 1 else f"in the next {unit}"
+
+
+def _time_left(days: int) -> str:
+    if days < 0:
+        return "Expired"
+    if days == 0:
+        return "Today"
+    if days < 45:
+        return f"In {days} day{'s' if days != 1 else ''}"
+    months = round(days / 30.44)
+    if months < 24:
+        return f"In {months} months"
+    return f"In {months // 12} years"
+
+
+def answer(question: str, documents: dict[str, str], today: date) -> tuple[str, list[str]] | None:
+    """Reply to "which documents expire…" from the same dates the alerts use.
+
+    The model listed a passport five years out as "expiring in the next 12 months"
+    and left out the insurance policies. Returns the reply and the files it used.
+    """
+    if not lists_expiries(question):
+        return None
+    found = find_expiries(documents)
+    kinds = _kinds(question)
+    if kinds:
+        found = [e for e in found if e.kind in kinds]
+    if not found:
+        return "I couldn't find an expiry date in your indexed documents.", []
+    wants_expired = bool(re.search(r"\b(?:has|have|already)\b[^?]*\bexpired\b", question, re.IGNORECASE))
+    end, span = _window(question, today)
+    if wants_expired:
+        chosen = [e for e in found if e.days_left(today) < 0]
+        lead = (
+            f"{_count(len(chosen))} of your documents {'has' if len(chosen) == 1 else 'have'} expired:"
+            if chosen
+            else "None of your documents has expired."
+        )
+    else:
+        upcoming = [e for e in found if e.days_left(today) >= 0]
+        chosen = [e for e in upcoming if end is None or e.expires_on <= end]
+        if span and not chosen:
+            later = f" The next is {upcoming[0].name} on {upcoming[0].expires_on:%-d %B %Y}." if upcoming else ""
+            return f"Nothing in your documents expires {span}.{later}", []
+        lead = (
+            f"{_count(len(chosen))} {'document expires' if len(chosen) == 1 else 'documents expire'} {span}:"
+            if span
+            else "Here is when each of your documents expires:"
+        )
+    if not chosen:
+        return lead, []
+    rows = "\n".join(
+        f"| {e.name} | {e.kind} | {e.expires_on:%-d %b %Y} | {_time_left(e.days_left(today))} |"
+        for e in chosen
+    )
+    table = "| Document | Type | Expires | Time left |\n| --- | --- | --- | --- |\n" + rows
+    return f"{lead}\n\n{table}", list(dict.fromkeys(Path(e.path).name for e in chosen))
+
+
+def _count(n: int) -> str:
+    words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
+    return words[n] if n < len(words) else str(n)
+
+
+def find_expiries(documents: dict[str, str]) -> list[Expiry]:
+    """Expiring documents, soonest first. ``documents`` maps path to full text."""
+    found = []
+    for path, text in documents.items():
+        if travel.is_travel_history(text):
+            continue
+        when = expiry_date(text)
+        if when:
+            found.append(Expiry(path, _display_name(path), _kind(Path(path).name, text), when))
+    return sorted(found, key=lambda e: e.expires_on)

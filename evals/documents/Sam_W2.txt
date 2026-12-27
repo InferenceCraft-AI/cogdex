@@ -1,0 +1,20 @@
+Form W-2 Wage and Tax Statement  2025
+Copy B, for the employee
+
+Employer  Juniper Software LLC
+Employer identification number  74-3829106
+Employer address  200 Congress Ave, Austin, TX 78701
+
+Employee  Sam Rivera
+Address  418 Juniper Lane, Austin, TX 78704
+
+Box 1  Wages, tips, other compensation  $92,400.00
+Box 2  Federal income tax withheld  $11,204.00
+Box 3  Social security wages  $92,400.00
+Box 4  Social security tax withheld  $5,728.80
+Box 5  Medicare wages  $92,400.00
+Box 6  Medicare tax withheld  $1,339.80
+Box 15  State  TX
+Box 16  State wages  $92,400.00
+
+This is a fictional wage statement for the test set.

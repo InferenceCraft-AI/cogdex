@@ -1,0 +1,191 @@
+import { useEffect, useState } from "react";
+import { confirmReview, dismissReview } from "../api";
+import type { Review, ReviewField } from "../types";
+import { Icon } from "./Icon";
+
+type DraftField = ReviewField & { keep: boolean };
+
+type Props = {
+  reviews: Review[];
+  onClose: () => void;
+  onChanged: () => void;
+  onToast: (message: string, kind?: "ok" | "bad") => void;
+};
+
+export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
+  const [queue, setQueue] = useState(reviews);
+  const current = queue[0];
+  const [subject, setSubject] = useState(current?.subject ?? "");
+  const [fields, setFields] = useState<DraftField[]>(
+    () => current?.fields.map((field) => ({ ...field, keep: true })) ?? [],
+  );
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setSubject(current?.subject ?? "");
+    setFields(current?.fields.map((field) => ({ ...field, keep: true })) ?? []);
+  }, [current]);
+
+  if (!current) {
+    return null;
+  }
+
+  const chosen = fields.filter((field) => field.keep && field.object.trim());
+
+  async function finish() {
+    const remaining = queue.slice(1);
+    setQueue(remaining);
+    onChanged();
+    if (!remaining.length) onClose();
+  }
+
+  async function onSave() {
+    if (!current) return;
+    if (!subject.trim()) {
+      onToast("Add a name these values belong to", "bad");
+      return;
+    }
+    if (!chosen.length) {
+      onToast("Keep at least one field, or discard this read", "bad");
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved = await confirmReview(
+        current.id,
+        subject.trim(),
+        chosen.map(({ predicate, object }) => ({ predicate, object: object.trim() })),
+      );
+      onToast(`Saved ${saved.facts.length} fact(s) about ${subject.trim()}`);
+      await finish();
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Couldn't save", "bad");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDiscard() {
+    if (!current) return;
+    setBusy(true);
+    try {
+      await dismissReview(current.id);
+      onToast("Discarded. Nothing saved to Memory.");
+      await finish();
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Couldn't discard", "bad");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-6">
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-outline-variant/20 bg-surface-container shadow-2xl">
+        <div className="border-b border-outline-variant/10 px-6 py-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-semibold text-on-surface">Confirm what we read</h3>
+              <p className="mt-1 text-sm text-on-surface-variant">
+                {current.name} · {current.kind_label}
+                {queue.length > 1 ? ` · ${reviews.length - queue.length + 1} of ${reviews.length}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              title="Not now"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <p className="mt-3 text-sm text-on-surface-variant">
+            These values are not in Memory until you save them. Correct anything OCR got wrong.
+          </p>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          <label className="block">
+            <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-on-surface-variant">
+              About
+            </span>
+            <input
+              value={subject}
+              onChange={(event) => setSubject(event.target.value)}
+              className="h-11 w-full rounded-lg border border-outline-variant/20 bg-surface-container-highest/50 px-3 text-sm text-on-surface outline-none focus:border-outline"
+            />
+          </label>
+
+          <div className="space-y-2">
+            {fields.map((field, fieldIndex) => (
+              <label
+                key={`${field.predicate}-${fieldIndex}`}
+                className={`flex items-center gap-3 rounded-xl border px-3 py-2 ${
+                  field.keep
+                    ? "border-outline-variant/15 bg-surface-container-high/40"
+                    : "border-transparent bg-transparent opacity-50"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={field.keep}
+                  onChange={() =>
+                    setFields((prev) =>
+                      prev.map((item, i) => (i === fieldIndex ? { ...item, keep: !item.keep } : item)),
+                    )
+                  }
+                  className="accent-primary"
+                />
+                <span className="w-[140px] shrink-0 text-xs text-on-surface-variant">
+                  {field.predicate}
+                </span>
+                <input
+                  value={field.object}
+                  disabled={!field.keep}
+                  onChange={(event) =>
+                    setFields((prev) =>
+                      prev.map((item, i) =>
+                        i === fieldIndex ? { ...item, object: event.target.value } : item,
+                      ),
+                    )
+                  }
+                  className="h-9 min-w-0 flex-1 rounded-md border border-outline-variant/15 bg-surface-container-lowest px-2 font-mono text-sm text-on-surface outline-none focus:border-outline disabled:opacity-60"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/10 bg-surface-container-low px-6 py-4">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onDiscard()}
+            className="text-sm text-on-surface-variant hover:text-error disabled:opacity-50"
+          >
+            Discard
+          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              className="rounded-lg border border-outline-variant/30 px-4 py-2 text-sm text-on-surface hover:bg-surface-variant/40 disabled:opacity-50"
+            >
+              Not now
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onSave()}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:opacity-90 disabled:opacity-50"
+            >
+              {busy ? "Saving…" : "Save to Memory"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

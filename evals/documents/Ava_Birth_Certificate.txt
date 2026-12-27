@@ -1,0 +1,23 @@
+STATE OF TEXAS
+CERTIFICATE OF BIRTH
+
+State file number  142-2019-0087761
+
+Child
+Name  Ava Grace Rivera
+Sex  Female
+Date of birth  April 22, 2019
+Time of birth  7:42 AM
+Place of birth  Riverside General Hospital
+City  Austin
+County  Travis
+
+Mother
+Name  Maya Rivera
+Birthplace  Oregon
+
+Father
+Name  Sam Rivera
+Birthplace  Texas
+
+Date filed  May 3, 2019

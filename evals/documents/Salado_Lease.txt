@@ -1,0 +1,12 @@
+RESIDENTIAL LEASE
+
+Landlord  Elena Vasquez
+Tenants  Maya Rivera and Sam Rivera
+Premises  512 Salado Street, Apt 4, Austin, TX 78704
+
+Term  1 August 2017 through 31 July 2018
+Monthly rent  $1,650.00
+Security deposit  $1,650.00
+Due  the first day of each month
+
+Utilities are paid by the tenants. This is a fictional lease for the test set.

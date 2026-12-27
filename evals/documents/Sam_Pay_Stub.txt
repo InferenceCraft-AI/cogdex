@@ -1,0 +1,15 @@
+JUNIPER SOFTWARE LLC
+Pay stub
+
+Employee  Sam Rivera
+Pay period  16 October 2026 through 31 October 2026
+Pay date  30 October 2026
+
+Gross pay  $3,553.85
+Federal income tax  $412.06
+FICA  $220.34
+Medicare  $51.53
+Retirement  $228.74
+Net pay  $2,641.18
+
+Direct deposit to Harbor Bank. This is a fictional pay stub for the test set.

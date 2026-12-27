@@ -1,0 +1,16 @@
+UNITED STATES OF AMERICA
+PASSPORT
+Type / Type  P
+Code / Code  USA
+Passport No. / No. du Passeport  B63018427
+Surname / Nom  RIVERA
+Given Names / Prénoms  SAM
+Nationality / Nationalité  UNITED STATES OF AMERICA
+Date of birth / Date de naissance  19 NOV 1986
+Place of birth / Lieu de naissance  TEXAS, U.S.A.
+Sex / Sexe  M
+Date of issue / Date de délivrance  18 MAY 2020
+Date of expiration / Date d'expiration  17 MAY 2030
+Authority / Autorité  United States Department of State
+P<USARIVERA<<SAM<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+B630184270USA8611194M3005176<<<<<<<<<<<<<<08

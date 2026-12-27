@@ -1,0 +1,16 @@
+UNITED STATES OF AMERICA
+PASSPORT
+Type / Type  P
+Code / Code  USA
+Passport No. / No. du Passeport  C90215573
+Surname / Nom  RIVERA
+Given Names / Prénoms  AVA
+Nationality / Nationalité  UNITED STATES OF AMERICA
+Date of birth / Date de naissance  22 APR 2019
+Place of birth / Lieu de naissance  TEXAS, U.S.A.
+Sex / Sexe  F
+Date of issue / Date de délivrance  22 APR 2024
+Date of expiration / Date d'expiration  21 APR 2029
+Authority / Autorité  United States Department of State
+P<USARIVERA<<AVA<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+C902155732USA1904220F2904216<<<<<<<<<<<<<<08

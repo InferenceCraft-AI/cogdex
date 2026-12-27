@@ -1,0 +1,19 @@
+Form 1040  U.S. Individual Income Tax Return  2025
+Summary prepared for the taxpayers' records
+
+Taxpayers  Sam Rivera and Maya Rivera
+Filing status  Married filing jointly
+Dependents  Ava Rivera (daughter)
+
+Wages, salaries, tips  $151,870
+Adjusted gross income  $148,320
+Standard deduction  $30,000
+Taxable income  $118,320
+Total tax  $17,406
+Child tax credit  $2,200
+Federal income tax withheld  $19,590
+Refund  $2,184
+
+Refund method  Direct deposit
+Date filed  03/28/2026
+Preparer  Self-prepared

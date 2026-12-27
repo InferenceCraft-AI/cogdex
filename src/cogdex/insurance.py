@@ -1,0 +1,132 @@
+"""Tell insurance documents apart by kind, so "my insurance number" is never guessed.
+
+A small local model handed a health card, a passport, and a visa will happily read
+a passport number off the wrong block. Which card the user means is decided here,
+in code, before the model sees any context.
+"""
+
+import re
+from pathlib import Path
+
+# Order is the order kinds are listed in when asking the user to choose.
+KIND_LABELS = {
+    "health": "health",
+    "dental": "dental",
+    "vision": "vision",
+    "car": "car",
+    "home": "home",
+    "life": "life",
+}
+
+_QUESTION_WORDS = {
+    "health": r"health|medical|doctor|hospital|aetna|cigna|bcbs|blue cross|blue shield|"
+    r"united ?healthcare|humana|kaiser|anthem",
+    "dental": r"dental|dentist|teeth",
+    "vision": r"vision|eye|eyes|glasses|optical",
+    "car": r"car|cars|auto|automobile|vehicle|motor|truck|motorcycle|geico|progressive|"
+    r"state farm|allstate",
+    "home": r"home|house|homeowners?|renters?|apartment|property",
+    "life": r"life",
+}
+
+# Scored per document; the kind with the most hits wins. A car policy that lists
+# "medical payments" coverage still outscores health on auto/vehicle/VIN terms.
+_DOCUMENT_MARKERS = {
+    "health": r"aetna|cigna|blue cross|blue shield|bcbs|united ?healthcare|humana|kaiser|"
+    r"anthem|health|medical|ppo|hmo|epo|pos(?: ii)?|rx\w*|member id|payer",
+    "dental": r"dental|delta dental",
+    "vision": r"vision|vsp|eyemed",
+    "car": r"auto|automobile|vehicle|vin|geico|progressive|state farm|allstate|"
+    r"liberty mutual|collision|bodily injury",
+    "home": r"homeowners?|renters?|dwelling|hazard",
+    "life": r"term life|whole life|life policy|death benefit|beneficiary",
+}
+
+# Without one of these a document merely mentioning "medical" or "vehicle" is not a card.
+_INSURANCE_SIGNAL = re.compile(
+    r"\b(?:insurance|insurer|member id|subscriber|policy (?:number|no)|grp)\b",
+    re.IGNORECASE,
+)
+
+_ASKS_ABOUT_INSURANCE = re.compile(r"\binsur(?:ance|er|ed)\b", re.IGNORECASE)
+
+# FTS5 prefilter for candidate documents; classification then decides for real.
+FTS_CANDIDATES = '"insurance" OR "insurer" OR "member" OR "subscriber" OR "policy" OR "grp"'
+
+CLARIFY_PREFIX = "Which insurance do you mean"
+
+
+def _compile(patterns: dict[str, str]) -> dict[str, re.Pattern[str]]:
+    return {kind: re.compile(rf"\b(?:{p})\b", re.IGNORECASE) for kind, p in patterns.items()}
+
+
+_QUESTION = _compile(_QUESTION_WORDS)
+_DOCUMENT = _compile(_DOCUMENT_MARKERS)
+
+
+def asks_about_insurance(text: str) -> bool:
+    return bool(_ASKS_ABOUT_INSURANCE.search(text))
+
+
+def requested_kinds(text: str) -> set[str]:
+    """Kinds the user named. Empty means they said only "insurance"."""
+    return {kind for kind, pattern in _QUESTION.items() if pattern.search(text)}
+
+
+def classify(text: str) -> str | None:
+    """The single insurance kind a document is, or None if it is not an insurance card."""
+    if not _INSURANCE_SIGNAL.search(text):
+        return None
+    # A dental card is a PPO with a member ID too, so what its title says decides.
+    title = "\n".join([line for line in text.splitlines() if line.strip()][:3])
+    if not re.search(r"\b(?:health|medical|rx)\b", title, re.IGNORECASE):
+        named = [kind for kind in ("dental", "vision") if _DOCUMENT[kind].search(title)]
+        if len(named) == 1:
+            return named[0]
+    scores = {kind: len(pattern.findall(text)) for kind, pattern in _DOCUMENT.items()}
+    best = max(scores.values())
+    if not best:
+        return None
+    return next(kind for kind in KIND_LABELS if scores[kind] == best)
+
+
+def group_by_kind(documents: dict[str, str]) -> dict[str, list[str]]:
+    """Map each insurance kind to the source paths of documents of that kind."""
+    grouped: dict[str, list[str]] = {}
+    for source, text in documents.items():
+        kind = classify(text)
+        if kind:
+            grouped.setdefault(kind, []).append(source)
+    return {kind: grouped[kind] for kind in KIND_LABELS if kind in grouped}
+
+
+def _describe(kind: str, sources: list[str]) -> str:
+    names = ", ".join(Path(source).name for source in sources)
+    return f"{KIND_LABELS[kind]} ({names})"
+
+
+def _join(items: list[str], word: str = "or") -> str:
+    if len(items) <= 2:
+        return f" {word} ".join(items)
+    return ", ".join(items[:-1]) + f", {word} {items[-1]}"
+
+
+def clarify(found: dict[str, list[str]]) -> str:
+    options = [_describe(kind, sources) for kind, sources in found.items()]
+    return f"{CLARIFY_PREFIX}: {_join(options)}?"
+
+
+def not_found(wanted: set[str], found: dict[str, list[str]]) -> str:
+    asked = _join([KIND_LABELS[kind] for kind in KIND_LABELS if kind in wanted])
+    missing = f"I couldn't find {asked} insurance in your files."
+    if not found:
+        return missing
+    have = _join([_describe(kind, sources) for kind, sources in found.items()], "and")
+    return f"{missing} The insurance I have is {have}."
+
+
+def only_kind_note(kind: str) -> str:
+    return (
+        f"This is from your {KIND_LABELS[kind]} insurance, the only insurance I found in "
+        "your files. If you meant another kind, like car insurance, add that document first."
+    )

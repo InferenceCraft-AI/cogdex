@@ -1,0 +1,16 @@
+UNITED STATES OF AMERICA
+PASSPORT
+Type / Type  P
+Code / Code  USA
+Passport No. / No. du Passeport  A47291836
+Surname / Nom  RIVERA
+Given Names / Prénoms  MAYA
+Nationality / Nationalité  UNITED STATES OF AMERICA
+Date of birth / Date de naissance  02 MAY 1988
+Place of birth / Lieu de naissance  OREGON, U.S.A.
+Sex / Sexe  F
+Date of issue / Date de délivrance  15 MAR 2017
+Date of expiration / Date d'expiration  14 MAR 2027
+Authority / Autorité  United States Department of State
+P<USARIVERA<<MAYA<<<<<<<<<<<<<<<<<<<<<<<<<<<
+A472918362USA8805027F2703143<<<<<<<<<<<<<<04
