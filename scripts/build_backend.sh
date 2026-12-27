@@ -22,8 +22,10 @@ command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/" 
 
 step "Standalone Python $PY_VERSION"
 uv python install "$PY_VERSION" >/dev/null
-BASE_PY="$(cd "$WORK" && uv python find --managed-python --no-project "$PY_VERSION")"
+# --system: otherwise an activated .venv is returned, and a venv is not relocatable.
+BASE_PY="$(cd "$WORK" && uv python find --managed-python --system --no-project "$PY_VERSION")"
 BASE_ROOT="$(cd "$(dirname "$BASE_PY")/.." && pwd -P)"
+[ ! -e "$BASE_ROOT/pyvenv.cfg" ] || { echo "$BASE_ROOT is a virtual environment, not a standalone Python." >&2; exit 1; }
 echo "$BASE_ROOT"
 
 rm -rf "$OUT"
