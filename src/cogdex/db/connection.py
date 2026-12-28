@@ -84,6 +84,89 @@ class Database:
             self.conn = None
 
 
+def create_index_tables(conn: sqlite3.Connection, embedding_dim: int) -> None:
+    """The two search tables, vector and keyword, if they do not exist."""
+    # vec0 table is dimension-specific; create if missing.
+    # Non-vector columns need a leading '+' (sqlite-vec auxiliary columns).
+    conn.execute(
+        f"""
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING vec0(
+            embedding float[{embedding_dim}],
+            +content TEXT,
+            +source_path TEXT,
+            +chunk_index INTEGER,
+            +content_hash TEXT
+        )
+        """
+    )
+
+    # Keyword half of hybrid retrieval. Nearest-neighbour search alone misses exact
+    # tokens — a passport number or a date is a rare string, not a direction in
+    # embedding space. Rows are keyed by chunks.rowid and kept in sync by
+    # SemanticMemory, since SQLite cannot put triggers on a virtual table.
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+            content,
+            tokenize = 'unicode61 remove_diacritics 2'
+        )
+        """
+    )
+
+
+SCRUB_PENDING_KEY = "scrub_pending"
+
+
+def drop_index_tables(conn: sqlite3.Connection, embedding_dim: int) -> None:
+    """Empty the search tables by replacing them.
+
+    DELETE is not enough: both keep deleted text and vectors in their own storage,
+    where a copy of the file would still show a passport number.
+    """
+    conn.execute("DROP TABLE IF EXISTS chunks")
+    conn.execute("DROP TABLE IF EXISTS chunks_fts")
+    create_index_tables(conn, embedding_dim)
+
+
+def scrub(path: Path, timeout: float = 10.0) -> None:
+    """Rewrite the database file so deleted rows are gone from it, not just hidden.
+
+    Raises sqlite3.OperationalError if another connection stays in the way.
+    """
+    conn = connect(path)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                conn.execute("VACUUM")
+                # The write-ahead log is a second file with the old pages in it.
+                if not conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or time.monotonic() > deadline:
+                    raise
+            if time.monotonic() > deadline:
+                raise sqlite3.OperationalError("database is locked")
+            time.sleep(0.1)
+        conn.execute("DELETE FROM settings WHERE key = ?", (SCRUB_PENDING_KEY,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def scrub_if_pending(path: Path) -> None:
+    """Finish a scrub that an earlier run could not."""
+    conn = connect(path)
+    try:
+        pending = conn.execute(
+            "SELECT 1 FROM settings WHERE key = ?", (SCRUB_PENDING_KEY,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if pending:
+        scrub(path)
+
+
 def init_schema(
     conn: sqlite3.Connection,
     embedding_dim: int = 768,
@@ -115,32 +198,7 @@ def init_schema(
         conn.execute("DELETE FROM documents")
         conn.commit()
 
-    # vec0 table is dimension-specific; create if missing.
-    # Non-vector columns need a leading '+' (sqlite-vec auxiliary columns).
-    conn.execute(
-        f"""
-        CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING vec0(
-            embedding float[{embedding_dim}],
-            +content TEXT,
-            +source_path TEXT,
-            +chunk_index INTEGER,
-            +content_hash TEXT
-        )
-        """
-    )
-
-    # Keyword half of hybrid retrieval. Nearest-neighbour search alone misses exact
-    # tokens — a passport number or a date is a rare string, not a direction in
-    # embedding space. Rows are keyed by chunks.rowid and kept in sync by
-    # SemanticMemory, since SQLite cannot put triggers on a virtual table.
-    conn.execute(
-        """
-        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-            content,
-            tokenize = 'unicode61 remove_diacritics 2'
-        )
-        """
-    )
+    create_index_tables(conn, embedding_dim)
 
     # Backfill an index that was built before the keyword half existed, so hybrid
     # search works without asking for a reindex and its embedding calls.

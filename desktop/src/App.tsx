@@ -27,6 +27,7 @@ import { MoveToApplications } from "./components/MoveToApplications";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { deliverDueNotices, notifyIfInBackground } from "./notifications";
 import { changedPaths, describeSyncEvents } from "./syncEvents";
+import { FolderPaused } from "./components/FolderPaused";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
 import { chooseDocuments } from "./files";
@@ -82,6 +83,13 @@ export default function App() {
       // A chat that can't be restored just starts empty.
     }
   }, []);
+
+  // Deleting everything must also clear the questions already on screen.
+  useEffect(() => {
+    const reload = () => void restoreChat();
+    window.addEventListener("cogdex-data-erased", reload);
+    return () => window.removeEventListener("cogdex-data-erased", reload);
+  }, [restoreChat]);
 
   const refreshChats = useCallback(async () => {
     try {
@@ -388,6 +396,9 @@ export default function App() {
   }
 
   const asked = suggestions(library);
+  const folderNotice = status?.sync_paused ? (
+    <FolderPaused syncDir={status.sync_dir} onResumed={refreshStatus} onToast={showToast} />
+  ) : null;
 
   if (needsMove) return <MoveToApplications />;
 
@@ -457,6 +468,7 @@ export default function App() {
               library={library}
               ready={conn === "ok"}
               adding={adding}
+              folderNotice={folderNotice}
               pendingReviews={reviews.length}
               onAsk={(question) => void onAsk(question)}
               onAdd={(kind) => void onAdd(kind)}
@@ -490,6 +502,7 @@ export default function App() {
               skipped={library.skipped}
               syncDir={status?.sync_dir ?? null}
               folderMissing={!!status?.sync_dir_missing}
+              folderNotice={folderNotice}
               adding={adding}
               pendingReviews={reviews.length}
               onAdd={(kind) => void onAdd(kind)}

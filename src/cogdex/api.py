@@ -52,7 +52,8 @@ from cogdex.api_models import (
     SyncJobsResponse,
 )
 from cogdex.config import get_settings
-from cogdex.db.connection import Database, connect
+from cogdex.db.connection import Database, connect, scrub, scrub_if_pending
+from cogdex.erase import clear_logs, forget_documents, forget_everything
 from cogdex.expiry import find_expiries
 from cogdex.extract import KIND_LABELS, ExtractedField
 from cogdex.inference.ollama import OllamaClient, OllamaError
@@ -79,14 +80,16 @@ from cogdex.review import (
     pending_under,
 )
 from cogdex.sync.worker import (
-    SYNC_DIR_MISSING_KEY,
+    SyncPaused,
     FolderWatcher,
     current_sync_dir,
     latest_event_id,
     recent_events,
     skipped_files,
     sync_dir_missing,
+    sync_paused,
     reread_all,
+    resume_sync,
     save_sync_dir,
 )
 
@@ -125,6 +128,10 @@ async def lifespan(app: FastAPI):
 
     with Database(settings.resolved_db_path, embedding_dim=settings.embedding_dim) as conn:
         sync_dir = current_sync_dir(conn, settings)
+    try:
+        scrub_if_pending(settings.resolved_db_path)
+    except sqlite3.Error:
+        logger.warning("Could not finish compacting the database; trying again next time")
 
     if settings.expiry_notifications:
         try:
@@ -511,6 +518,7 @@ def setup_status(conn: sqlite3.Connection = Depends(get_conn)) -> SetupStatus:
         db_path=str(settings.resolved_db_path),
         sync_dir=str(current_sync_dir(conn, settings)),
         sync_dir_missing=sync_dir_missing(conn),
+        sync_paused=sync_paused(conn),
         embedding_dim=settings.embedding_dim,
         documents=counts["documents"],
         chunks=counts["chunks"],
@@ -568,6 +576,8 @@ def reindex(
 ) -> ReindexResponse:
     if not request.path:
         before = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        resume_sync(conn)
+        conn.commit()
         try:
             _, chunks = reread_all(conn, settings)
         except FileNotFoundError as exc:
@@ -575,6 +585,10 @@ def reindex(
         except PermissionError as exc:
             raise HTTPException(
                 status_code=422, detail="macOS did not allow Cogdex to open your folder."
+            ) from exc
+        except SyncPaused as exc:
+            raise HTTPException(
+                status_code=409, detail="Stopped, because your documents were deleted."
             ) from exc
         except OllamaError as exc:
             raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
@@ -604,8 +618,11 @@ def reindex(
 
 @app.delete("/index", response_model=DeleteResponse, dependencies=[Depends(verify_token)])
 def clear_index(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteResponse:
-    conn.execute("DELETE FROM settings WHERE key = ?", (SYNC_DIR_MISSING_KEY,))
-    return DeleteResponse(deleted=SemanticMemory(conn, settings).clear_index())
+    """Forget every document. The folder is not read again until someone asks."""
+    removed = forget_documents(conn, settings)
+    conn.commit()
+    _scrub_database()
+    return DeleteResponse(deleted=removed)
 
 
 def _csv_cell(value: str) -> str:
@@ -655,18 +672,26 @@ def erase_personal_data(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteR
     """
     from cogdex.notify.launchd import uninstall_expiry_agent
 
-    removed = SemanticMemory(conn, settings).clear_index()
-    removed += conn.execute("DELETE FROM facts").rowcount
-    removed += conn.execute("DELETE FROM chat_messages").rowcount
-    removed += conn.execute("DELETE FROM chats").rowcount
-    conn.execute("DELETE FROM expiry_notices")
-    conn.execute("DELETE FROM reminders")
-    conn.execute("DELETE FROM sync_events")
-    conn.execute("DELETE FROM skipped_files")
-    conn.execute("DELETE FROM sync_jobs")
-    conn.execute("DELETE FROM settings WHERE key IN (?, ?)", (PROFILE_KEY, SYNC_DIR_MISSING_KEY))
+    removed = forget_everything(conn, settings)
+    conn.commit()
     uninstall_expiry_agent()
+    clear_logs(settings)
+    _scrub_database()
     return DeleteResponse(deleted=removed)
+
+
+def _scrub_database() -> None:
+    try:
+        scrub(settings.resolved_db_path)
+    except sqlite3.Error as exc:
+        logger.warning("Could not compact the database: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Cogdex deleted your information, but a copy may remain in its file. "
+                "Quit Cogdex and open it again to finish."
+            ),
+        ) from exc
 
 
 @app.put("/sync/folder", response_model=SyncFolderResponse, dependencies=[Depends(verify_token)])
@@ -684,6 +709,7 @@ def set_sync_folder(
             detail="Pick a folder for your documents, not your whole disk or home folder.",
         )
     save_sync_dir(conn, folder)
+    resume_sync(conn)
     conn.commit()
     if watcher is not None:
         watcher.watch(folder)

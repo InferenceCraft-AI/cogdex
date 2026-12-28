@@ -46,6 +46,8 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
       if (done) onToast(done);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "That didn’t work. Try again.", "bad");
+      // Part of it may have worked, so show what is there now.
+      await onChanged().catch(() => undefined);
     } finally {
       setBusy(null);
     }
@@ -222,13 +224,16 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
               setConfirming({
                 title: "Delete everything in Cogdex?",
                 message:
-                  "Documents, saved details, questions and your photo will be removed from Cogdex. The files in your Cogdex folder stay. This can’t be undone.",
+                  "Documents, saved details, questions and your photo will be removed from Cogdex. The files in your Cogdex folder stay, and Cogdex stops reading them until you ask. This can’t be undone.",
                 confirmLabel: "Delete everything",
                 typeToConfirm: "delete",
                 onConfirm: () =>
                   void run("erase", async () => {
-                    await erasePersonalData();
-                    window.dispatchEvent(new Event("cogdex-data-erased"));
+                    try {
+                      await erasePersonalData();
+                    } finally {
+                      window.dispatchEvent(new Event("cogdex-data-erased"));
+                    }
                     return "Everything in Cogdex was deleted";
                   }),
               })

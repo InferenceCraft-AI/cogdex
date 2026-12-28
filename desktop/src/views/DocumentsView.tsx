@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AddDocuments } from "../components/AddDocuments";
 import { Icon } from "../components/Icon";
 import { openOnMac } from "../files";
@@ -11,6 +11,7 @@ type Props = {
   skipped: SkippedFile[];
   syncDir: string | null;
   folderMissing: boolean;
+  folderNotice: ReactNode;
   adding: boolean;
   pendingReviews: number;
   onAdd: (kind: "files" | "folder") => void;
@@ -22,6 +23,7 @@ export function DocumentsView({
   skipped,
   syncDir,
   folderMissing,
+  folderNotice,
   adding,
   pendingReviews,
   onAdd,
@@ -39,7 +41,7 @@ export function DocumentsView({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
-          {syncDir && (
+          {syncDir && !folderNotice && (
             <p className="mt-1 text-sm text-on-surface-variant">
               Anything you put in{" "}
               <button
@@ -56,7 +58,8 @@ export function DocumentsView({
         <AddDocuments adding={adding} onAdd={onAdd} />
       </header>
 
-      {folderMissing && (
+      {folderNotice}
+      {folderMissing && !folderNotice && (
         <section role="status" className="rounded-2xl bg-warn-soft px-5 py-4 text-sm">
           <h2 className="font-semibold">Your Cogdex folder is missing or empty</h2>
           <p className="mt-1 text-on-surface-variant">

@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 SYNC_DIR_KEY = "sync_dir"
 SYNC_DIR_MISSING_KEY = "sync_dir_missing"
+SYNC_PAUSED_KEY = "sync_paused"
 
 # Documents someone would expect Cogdex to read, but it cannot. Anything else it
 # does not support (code, music, archives) is ignored without a message.
@@ -54,6 +55,31 @@ def save_sync_dir(conn: sqlite3.Connection, path: Path) -> None:
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (SYNC_DIR_KEY, str(path)),
     )
+
+
+class SyncPaused(Exception):
+    """Documents were deleted while the folder was being read."""
+
+
+def sync_paused(conn: sqlite3.Connection) -> bool:
+    """True after someone deletes their documents, until they ask for the folder again."""
+    row = conn.execute("SELECT 1 FROM settings WHERE key = ?", (SYNC_PAUSED_KEY,)).fetchone()
+    return row is not None
+
+
+def pause_sync(conn: sqlite3.Connection) -> None:
+    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, '1')", (SYNC_PAUSED_KEY,))
+
+
+def resume_sync(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM settings WHERE key = ?", (SYNC_PAUSED_KEY,))
+
+
+def _stop_if_paused(conn: sqlite3.Connection) -> None:
+    """Call before committing what was read, so a deletion meanwhile wins."""
+    if sync_paused(conn):
+        conn.rollback()
+        raise SyncPaused
 
 
 def sync_dir_missing(conn: sqlite3.Connection) -> bool:
@@ -118,7 +144,8 @@ class SyncHandler(FileSystemEventHandler):
         if not is_directory and not _should_index(path) and not _is_unreadable_document(path):
             return
         with _db(self.settings) as conn:
-            enqueue(conn, path)
+            if not sync_paused(conn):
+                enqueue(conn, path)
 
     def on_created(self, event) -> None:
         self._enqueue(Path(event.src_path), is_directory=event.is_directory)
@@ -314,6 +341,7 @@ def reconcile(
     for path in sorted(p for p in files if _is_unreadable_document(p)):
         _record_skip(conn, path, _skip_reason(path))
     _forget_missing_skips(conn)
+    _stop_if_paused(conn)
     conn.commit()
 
     changed = 0
@@ -330,6 +358,7 @@ def reconcile(
             logger.info("Skipped %s: %s", path.name, exc)
             conn.rollback()
             _record_skip(conn, path, _skip_reason(path, exc))
+        _stop_if_paused(conn)
         conn.commit()
         changed += 1
 
@@ -340,6 +369,7 @@ def reconcile(
         changed += 1
     if folder == current_sync_dir(conn, settings):
         _follow_moved_folder(conn, semantic)
+    _stop_if_paused(conn)
     conn.commit()
     return changed
 
@@ -379,6 +409,7 @@ def reread_all(conn: sqlite3.Connection, settings: Settings) -> tuple[int, int]:
         except Exception as exc:  # noqa: BLE001 — the earlier reading stays
             logger.info("Kept the earlier reading of a file: %s", type(exc).__name__)
             conn.rollback()
+        _stop_if_paused(conn)
         conn.commit()
     documents = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
     return documents, conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
@@ -402,6 +433,8 @@ def _next_jobs(conn: sqlite3.Connection, batch_size: int) -> list[sqlite3.Row]:
 
 
 def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_size: int = 10) -> int:
+    if sync_paused(conn):
+        return 0
     semantic = SemanticMemory(conn, settings)
     root = current_sync_dir(conn, settings)
 
@@ -427,6 +460,7 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
                 # Gone: deleted, or the old name of a move. Covers a whole folder too.
                 _remove(conn, semantic, path)
                 _forget_missing_skips(conn)
+            _stop_if_paused(conn)
             # Still 'processing', or it changed again meanwhile and must run again.
             conn.execute(
                 "UPDATE sync_jobs SET status = 'done', updated_at = datetime('now')"
@@ -434,6 +468,8 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
                 (job_id,),
             )
             processed += 1
+        except SyncPaused:
+            return processed
         except (OllamaError, sqlite3.OperationalError) as exc:
             if isinstance(exc, sqlite3.OperationalError) and "locked" not in str(exc):
                 raise
@@ -449,6 +485,8 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
             raise
         except Exception as exc:  # noqa: BLE001 — queue worker captures per-job failures
             conn.rollback()
+            if sync_paused(conn):
+                return processed
             if os.path.isfile(path):
                 _record_skip(conn, path, _skip_reason(path, exc))
             conn.execute(
@@ -523,7 +561,8 @@ class FolderWatcher:
                 for row in skipped_files(conn):
                     if folder not in Path(row["path"]).parents:
                         conn.execute("DELETE FROM skipped_files WHERE path = ?", (row["path"],))
-                enqueue(conn, folder, priority=1)
+                if not sync_paused(conn):
+                    enqueue(conn, folder, priority=1)
             if folder.is_dir():
                 observer = Observer()
                 observer.schedule(SyncHandler(self.settings), str(folder), recursive=True)
@@ -594,6 +633,7 @@ def run_sync_worker(settings: Settings | None = None, poll_interval: float = 2.0
     settings.ensure_dirs()
     with _db(settings) as conn:
         folder = current_sync_dir(conn, settings)
+        resume_sync(conn)
 
     watcher = FolderWatcher(settings, poll_interval)
     watcher.start(folder)

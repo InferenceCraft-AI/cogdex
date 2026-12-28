@@ -15,6 +15,7 @@ def client(tmp_path, monkeypatch):
     settings.db_path = tmp_path / "api.db"
     settings.sync_dir = tmp_path / "sync"
     settings.models_dir = tmp_path / "models"
+    settings.log_dir = tmp_path / "logs"
     settings.api_token = "test-token"
     settings.expiry_notifications = False
     # Tests drive the watcher directly; a live one would race them on the sync folder.
@@ -241,6 +242,7 @@ def test_export_memory_writes_a_csv(client, tmp_path) -> None:
 
 def test_erase_removes_personal_data(client, monkeypatch) -> None:
     monkeypatch.setattr("cogdex.notify.launchd.uninstall_expiry_agent", lambda: None)
+    assert client.get("/setup/status", headers=AUTH).json()["sync_paused"] is False
     client.post(
         "/facts",
         json={"subject": "Maya", "predicate": "city", "object": "Austin"},
@@ -251,6 +253,11 @@ def test_erase_removes_personal_data(client, monkeypatch) -> None:
     assert erased.status_code == 200
     assert client.get("/facts", headers=AUTH).json()["facts"] == []
     assert client.get("/profile", headers=AUTH).json()["photo"] is None
+    # The folder is left alone until someone asks for it again.
+    status = client.get("/setup/status", headers=AUTH).json()
+    assert status["sync_paused"] is True
+    client.put("/sync/folder", json={"path": status["sync_dir"]}, headers=AUTH)
+    assert client.get("/setup/status", headers=AUTH).json()["sync_paused"] is False
 
 
 def test_alerts_passport_note_uses_the_six_month_rule(client, tmp_path) -> None:

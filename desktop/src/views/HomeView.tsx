@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { AddDocuments } from "../components/AddDocuments";
 import { ExpiryRow } from "../components/ExpiryTimeline";
 import { Icon } from "../components/Icon";
@@ -13,6 +13,7 @@ type Props = {
   library: Library;
   ready: boolean;
   adding: boolean;
+  folderNotice: ReactNode;
   pendingReviews: number;
   onAsk: (question: string) => void;
   onAdd: (kind: "files" | "folder") => void;
@@ -31,6 +32,7 @@ export function HomeView({
   library,
   ready,
   adding,
+  folderNotice,
   pendingReviews,
   onAsk,
   onAdd,
@@ -68,6 +70,7 @@ export function HomeView({
           </div>
           <AddDocuments adding={adding} onAdd={onAdd} />
         </section>
+        {folderNotice && <div className="mx-auto w-full max-w-[560px]">{folderNotice}</div>}
       </div>
     );
   }

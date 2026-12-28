@@ -102,8 +102,11 @@ Permanently delete 47 row(s)? [y/n] (n):
 ```
 
 The schema and your recorded embedding dimension survive, so the database stays
-usable — `cogdex reindex` afterwards rebuilds from the sync folder. A `VACUUM` runs
-at the end, so the file on disk actually shrinks instead of staying at its old size.
+usable. The search tables are rebuilt and the file is compacted, so the deleted text is
+no longer in it. A full reset also empties the logs, which can name files.
+
+The files in your sync folder stay, and Cogdex stops reading the folder until you ask
+for it: `cogdex reindex`, `cogdex sync`, or **Read my folder again** in the app.
 
 Deleting the files by hand does the same job more bluntly, and is the only option if
 the database is corrupt enough that the CLI cannot open it:

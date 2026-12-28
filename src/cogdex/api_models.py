@@ -197,6 +197,7 @@ class SetupStatus(BaseModel):
     db_path: str
     sync_dir: str
     sync_dir_missing: bool = False
+    sync_paused: bool = False
     embedding_dim: int
     documents: int
     chunks: int

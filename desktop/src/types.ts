@@ -124,6 +124,7 @@ export type SetupStatus = {
   db_path: string;
   sync_dir: string;
   sync_dir_missing?: boolean;
+  sync_paused?: boolean;
   engine_installed?: boolean;
   engine_ready?: boolean;
   user_message?: string;
