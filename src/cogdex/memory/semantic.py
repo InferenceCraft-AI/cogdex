@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sqlite_vec import serialize_float32
 
+from cogdex import taxform
 from cogdex.config import Settings, get_settings
 from cogdex.mrz import prepend_summary
 
@@ -572,9 +573,12 @@ class SemanticMemory:
     def _read_pdf(self, path: Path) -> str:
         doc = self._open_pdf(path)
         pages: list[str] = []
+        return_pages: list[list[str]] = []
         try:
             for page in doc:
                 text = self._pdf_page_text(page)
+                if taxform.is_return_page(text):
+                    return_pages.append(self._pdf_page_rows(page))
                 has_images = self._pdf_page_has_images(page)
                 if self._pdf_text_layer_is_sparse(text, has_images=has_images):
                     text = self._ocr_page(page)
@@ -584,7 +588,15 @@ class SemanticMemory:
             close = getattr(doc, "close", None)
             if close is not None:
                 close()
-        return "\n\n".join(pages).strip()
+        # First, so the labelled totals land whole in the opening chunk.
+        return "\n\n".join(filter(None, [taxform.summary(return_pages), *pages])).strip()
+
+    def _pdf_page_rows(self, page) -> list[str]:
+        textpage = page.get_textpage()
+        try:
+            return taxform.rows(taxform.page_chars(textpage))
+        finally:
+            textpage.close()
 
     def _pdf_text_layer_is_sparse(self, text: str, *, has_images: bool) -> bool:
         if not text:

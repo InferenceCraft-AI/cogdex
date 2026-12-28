@@ -3,7 +3,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import birthdays, expiry, insurance, people, travel
+from cogdex import birthdays, expiry, insurance, people, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -801,6 +801,9 @@ class Agent:
             or last_reply.startswith(people.WHOSE_PREFIX)
             else _with_prior_question(prompt_question, turns)
         )
+        asks_tax_result = taxform.asks_for_result(prompt_question)
+        if asks_tax_result:
+            search_query = f"{search_query} federal tax refund amount you owe"
         chunks = scoped if scoped is not None else self.semantic.search(search_query)
 
         if scoped is None and travel.answers_in_code(prompt_question):
@@ -818,6 +821,8 @@ class Agent:
             asked = f"{asked} Give the full address, starting with the street number."
         elif _ASKS_BIRTHPLACE.search(asked):
             asked = f"{asked} Name the hospital if a document gives one, and the city."
+        elif asks_tax_result:
+            asked = f"{asked} State the tax refund amount, or the amount owed if there is no refund."
         user_block, chunks, facts = self.build_prompt(asked, history=turns, chunks=chunks)
         # Prior "I couldn't find that" / "I don't know who…" turns make the model
         # echo not-found even when Memory has the answer. Drop those for generation.
@@ -835,6 +840,9 @@ class Agent:
         if not answered:
             # The glasses file was in context; the model still wrote "not found".
             recovered = _eye_prescription_answer(prompt_question, chunks)
+            tax_result = taxform.result_answer(prompt_question, chunks)
+            if tax_result:
+                recovered = tax_result[0], [Path(tax_result[1]).name]
             if recovered:
                 answer, citations = recovered
                 answered = True
