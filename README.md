@@ -6,7 +6,7 @@ Cogdex is a Mac app that answers questions about your personal records: passport
 visas, insurance cards, bills, leases and tax forms. It reads the files you give it, and
 the AI model runs on your own Mac.
 
-![Cogdex answering two questions about a passport and naming the file each answer came from](docs/images/chat.png)
+![Cogdex answering two questions about a passport and naming the file each answer came from](docs/images/chat-window.png)
 
 **[Download for Mac](https://cogdex.app/install.html)** · Apple silicon, macOS 12 or later, 8 GB of memory
 
