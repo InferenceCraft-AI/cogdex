@@ -23,7 +23,7 @@ The install page shows how.
 - **Warns you before documents expire** with a macOS notification.
 - **Remembers facts** you tell it, such as a blood type or a preferred name.
 
-![Adding a lease to the Cogdex folder, asking about the rent, and opening the source text](docs/images/demo.gif)
+![Adding a lease to the Cogdex folder, asking about the rent, and opening the source text](docs/images/demo.webp)
 
 *The people and documents shown are fictional.*
 
