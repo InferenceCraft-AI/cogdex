@@ -24,6 +24,7 @@ from cogdex.memory.semantic import (
 logger = logging.getLogger(__name__)
 
 SYNC_DIR_KEY = "sync_dir"
+SYNC_DIR_MISSING_KEY = "sync_dir_missing"
 
 # Documents someone would expect Cogdex to read, but it cannot. Anything else it
 # does not support (code, music, archives) is ignored without a message.
@@ -53,6 +54,26 @@ def save_sync_dir(conn: sqlite3.Connection, path: Path) -> None:
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (SYNC_DIR_KEY, str(path)),
     )
+
+
+def sync_dir_missing(conn: sqlite3.Connection) -> bool:
+    """True while the watched folder is gone, or empty when it should not be."""
+    row = conn.execute(
+        "SELECT 1 FROM settings WHERE key = ?", (SYNC_DIR_MISSING_KEY,)
+    ).fetchone()
+    return row is not None
+
+
+def _note_sync_dir(conn: sqlite3.Connection, *, missing: bool) -> None:
+    if missing == sync_dir_missing(conn):
+        return
+    if missing:
+        logger.warning("The sync folder is missing or empty; keeping its documents")
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?, '1')", (SYNC_DIR_MISSING_KEY,)
+        )
+    else:
+        conn.execute("DELETE FROM settings WHERE key = ?", (SYNC_DIR_MISSING_KEY,))
 
 
 def _should_index(path: Path) -> bool:
@@ -112,8 +133,9 @@ class SyncHandler(FileSystemEventHandler):
         self._enqueue(Path(event.src_path), is_directory=event.is_directory)
 
     def on_moved(self, event) -> None:
-        self._enqueue(Path(event.src_path), is_directory=event.is_directory)
+        # New name first: the worker must know it before it drops the old one.
         self._enqueue(Path(event.dest_path), is_directory=event.is_directory)
+        self._enqueue(Path(event.src_path), is_directory=event.is_directory)
 
 
 EVENTS_KEPT = 500
@@ -127,18 +149,20 @@ def _record(conn: sqlite3.Connection, kind: str, path: str, facts_removed: int =
     conn.execute("DELETE FROM sync_events WHERE id <= ?", ((cursor.lastrowid or 0) - EVENTS_KEPT,))
 
 
-def _ingest(conn: sqlite3.Connection, semantic: SemanticMemory, path: Path) -> None:
+def _ingest(
+    conn: sqlite3.Connection, semantic: SemanticMemory, path: Path, *, reread: bool = False
+) -> None:
     known = conn.execute("SELECT 1 FROM documents WHERE path = ?", (str(path),)).fetchone()
     try:
-        chunks = semantic.ingest_file(path)
+        chunks = semantic.ingest_file(path, reread=reread)
     except (OllamaError, sqlite3.OperationalError):
         raise
     except Exception:
         if not _wait_until_settled(path):
             raise
-        chunks = semantic.ingest_file(path)
+        chunks = semantic.ingest_file(path, reread=reread)
     # Zero chunks means the text was unchanged (a save without edits); not news.
-    if chunks:
+    if chunks and not (known and reread):
         _record(conn, "updated" if known else "added", str(path))
 
 
@@ -199,9 +223,31 @@ def skipped_files(conn: sqlite3.Connection) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _is_gone(path: Path) -> bool:
+    """True only when the file is known not to exist. Not being allowed to look is not that."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _is_offloaded(path: Path) -> bool:
+    """True when iCloud moved the file off this Mac to save space, leaving a stand-in."""
+    return path.with_name(f".{path.name}.icloud").exists()
+
+
 def _remove(conn: sqlite3.Connection, semantic: SemanticMemory, path: Path) -> None:
     memory = EpisodicMemory(conn)
     for removed in semantic.indexed_under(path):
+        if _is_offloaded(Path(removed)):
+            continue
+        same = semantic.same_document(removed)
+        if same:
+            # Renamed, moved, or one of two copies: the document is still here.
+            semantic.move_details(removed, same)
         # Per file, so the app can say "Removed Passport.pdf and 6 saved details".
         facts = memory.forget_from_documents([removed])
         semantic.remove_path(Path(removed))
@@ -227,20 +273,44 @@ def _mtime_utc(path: Path) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def reconcile(conn: sqlite3.Connection, settings: Settings, folder: Path) -> int:
+def _files_in(folder: Path) -> tuple[set[Path], list[Path]]:
+    """Every file under ``folder``, and the subfolders that could not be read."""
+    unreadable: list[Path] = []
+    files = {
+        Path(root, name)
+        for root, _, names in os.walk(
+            folder, onerror=lambda exc: unreadable.append(Path(exc.filename))
+        )
+        for name in names
+    }
+    return {p for p in files if os.path.isfile(p)}, unreadable
+
+
+def reconcile(
+    conn: sqlite3.Connection, settings: Settings, folder: Path, *, reread: bool = False
+) -> int:
     """Bring the index in line with ``folder``: add new and changed files, drop missing ones.
 
     Unchanged files are skipped by modification time, because re-reading means
-    OCR and embedding every scan again just to learn nothing changed.
+    OCR and embedding every scan again just to learn nothing changed. ``reread``
+    does that anyway.
+
+    When the watched folder itself is gone or empty, nothing is dropped. Someone
+    moved it, or unplugged its disk; that is not a request to forget everything.
     """
     semantic = SemanticMemory(conn, settings)
     indexed = semantic.indexed_under(folder)
     if folder.is_dir():
-        # rglob skips what it may not read, so a folder macOS has not allowed looks
-        # empty and every document would be dropped. This raises instead.
+        # A folder macOS has not allowed looks empty. This raises instead.
         os.listdir(folder)
-    files = {p for p in folder.rglob("*") if p.is_file()} if folder.is_dir() else set()
+    files, unreadable = _files_in(folder)
     on_disk = {p for p in files if _should_index(p)}
+    if folder == current_sync_dir(conn, settings):
+        missing_root = not folder.is_dir() or bool(indexed and not on_disk)
+        _note_sync_dir(conn, missing=missing_root)
+        conn.commit()
+        if missing_root:
+            return 0
     for path in sorted(p for p in files if _is_unreadable_document(p)):
         _record_skip(conn, path, _skip_reason(path))
     _forget_missing_skips(conn)
@@ -249,10 +319,11 @@ def reconcile(conn: sqlite3.Connection, settings: Settings, folder: Path) -> int
     changed = 0
     for path in sorted(on_disk):
         indexed_at = indexed.get(str(path))
-        if indexed_at is not None and _mtime_utc(path) <= indexed_at:
+        # Not "<=": an edit in the same second as the read may have come after it.
+        if not reread and indexed_at is not None and _mtime_utc(path) < indexed_at:
             continue
         try:
-            _ingest(conn, semantic, path)
+            _ingest(conn, semantic, path, reread=reread)
         except (OllamaError, sqlite3.OperationalError):
             raise
         except Exception as exc:  # noqa: BLE001 — one unreadable file must not stop the folder
@@ -263,26 +334,79 @@ def reconcile(conn: sqlite3.Connection, settings: Settings, folder: Path) -> int
         changed += 1
 
     for missing in set(indexed) - {str(p) for p in on_disk}:
+        if any(blocked in Path(missing).parents for blocked in unreadable):
+            continue
         _remove(conn, semantic, Path(missing))
         changed += 1
+    if folder == current_sync_dir(conn, settings):
+        _follow_moved_folder(conn, semantic)
     conn.commit()
     return changed
 
 
-def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_size: int = 10) -> int:
+def _follow_moved_folder(conn: sqlite3.Connection, semantic: SemanticMemory) -> None:
+    """Drop entries for files that are gone but indexed again somewhere else.
+
+    After someone moves the folder and picks its new place, every document is
+    listed twice and its details belong to the old address.
+    """
+    for (path,) in conn.execute("SELECT path FROM documents").fetchall():
+        if _is_gone(Path(path)) and semantic.same_document(path):
+            _remove(conn, semantic, Path(path))
+
+
+def reread_all(conn: sqlite3.Connection, settings: Settings) -> tuple[int, int]:
+    """Read every document again. Returns how many documents and chunks there are.
+
+    One that cannot be read now (a disk that is not connected, a damaged file)
+    keeps what was read before.
+    """
+    folder = current_sync_dir(conn, settings)
+    reconcile(conn, settings, folder, reread=True)
+    if sync_dir_missing(conn) or not folder.is_dir():
+        raise FileNotFoundError(
+            "Cogdex can’t find the documents in your Cogdex folder. Nothing was changed."
+        )
     semantic = SemanticMemory(conn, settings)
+    inside = semantic.indexed_under(folder)
+    for (path,) in conn.execute("SELECT path FROM documents").fetchall():
+        if path in inside or not os.path.isfile(path):
+            continue
+        try:
+            _ingest(conn, semantic, Path(path), reread=True)
+        except (OllamaError, sqlite3.OperationalError):
+            raise
+        except Exception as exc:  # noqa: BLE001 — the earlier reading stays
+            logger.info("Kept the earlier reading of a file: %s", type(exc).__name__)
+            conn.rollback()
+        conn.commit()
+    documents = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    return documents, conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+
+
+def _next_jobs(conn: sqlite3.Connection, batch_size: int) -> list[sqlite3.Row]:
+    """The next jobs to run: paths that exist first, removals after all of those.
+
+    A rename queues both names. If the old one went first, the details saved from
+    it would be deleted before the new name was known.
+    """
     rows = conn.execute(
         """
         SELECT id, path FROM sync_jobs
         WHERE status = 'pending'
-        ORDER BY priority DESC, updated_at ASC
-        LIMIT ?
-        """,
-        (batch_size,),
+        ORDER BY priority DESC, updated_at ASC, id ASC
+        """
     ).fetchall()
+    # sorted() is stable, so each group keeps the order above.
+    return sorted(rows, key=lambda row: not os.path.exists(row["path"]))[:batch_size]
+
+
+def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_size: int = 10) -> int:
+    semantic = SemanticMemory(conn, settings)
+    root = current_sync_dir(conn, settings)
 
     processed = 0
-    for row in rows:
+    for row in _next_jobs(conn, batch_size):
         job_id, path = row["id"], Path(row["path"])
         conn.execute(
             "UPDATE sync_jobs SET status = 'processing', updated_at = datetime('now') WHERE id = ?",
@@ -290,19 +414,23 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
         )
         conn.commit()
         try:
-            if path.is_dir():
+            if os.path.isdir(path):
                 reconcile(conn, settings, path)
-            elif path.is_file():
+            elif os.path.isfile(path):
                 if _should_index(path):
                     _ingest(conn, semantic, path)
                 elif _is_unreadable_document(path):
                     _record_skip(conn, path, _skip_reason(path))
-            else:
+            elif (path == root or root in path.parents) and not root.is_dir():
+                _note_sync_dir(conn, missing=True)
+            elif _is_gone(path):
                 # Gone: deleted, or the old name of a move. Covers a whole folder too.
                 _remove(conn, semantic, path)
                 _forget_missing_skips(conn)
+            # Still 'processing', or it changed again meanwhile and must run again.
             conn.execute(
-                "UPDATE sync_jobs SET status = 'done', updated_at = datetime('now') WHERE id = ?",
+                "UPDATE sync_jobs SET status = 'done', updated_at = datetime('now')"
+                " WHERE id = ? AND status = 'processing'",
                 (job_id,),
             )
             processed += 1
@@ -321,13 +449,13 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
             raise
         except Exception as exc:  # noqa: BLE001 — queue worker captures per-job failures
             conn.rollback()
-            if path.is_file():
+            if os.path.isfile(path):
                 _record_skip(conn, path, _skip_reason(path, exc))
             conn.execute(
                 """
                 UPDATE sync_jobs
                 SET status = 'error', attempts = attempts + 1, last_error = ?, updated_at = datetime('now')
-                WHERE id = ?
+                WHERE id = ? AND status = 'processing'
                 """,
                 (str(exc), job_id),
             )
@@ -346,7 +474,8 @@ class FolderWatcher:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._watched: tuple[int, int] | None = None
 
     def start(self, folder: Path) -> None:
         """Begin in the background, once macOS lets this app read ``folder``.
@@ -387,6 +516,7 @@ class FolderWatcher:
                 self._observer.join(timeout=5)
                 self._observer = None
             self.folder = folder
+            self._watched = self._identity(folder)
             with _db(self.settings) as conn:
                 # Jobs left over from a folder we no longer watch would re-add its files.
                 conn.execute("DELETE FROM sync_jobs WHERE status IN ('pending', 'processing')")
@@ -403,6 +533,33 @@ class FolderWatcher:
                 logger.warning("Sync folder %s does not exist; not watching it", folder)
         self._wake.set()
 
+    @staticmethod
+    def _identity(folder: Path) -> tuple[int, int] | None:
+        try:
+            found = folder.stat()
+        except OSError:
+            return None
+        return found.st_dev, found.st_ino
+
+    def _follow_folder(self) -> None:
+        """Start again when the folder returns or is replaced.
+
+        The file watcher stops for good once its folder goes, so without this a
+        disk plugged back in stayed unwatched until the next launch.
+        """
+        with self._lock:
+            if self.folder is None:
+                return
+            now = self._identity(self.folder)
+            if now == self._watched:
+                return
+            if now is not None:
+                self.watch(self.folder)
+                return
+            self._watched = None
+        with _db(self.settings) as conn:
+            _note_sync_dir(conn, missing=True)
+
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
@@ -418,6 +575,7 @@ class FolderWatcher:
         delay = self.poll_interval
         while not self._stop.is_set():
             try:
+                self._follow_folder()
                 with _db(self.settings) as conn:
                     while not self._stop.is_set() and process_pending_jobs(conn, self.settings):
                         pass

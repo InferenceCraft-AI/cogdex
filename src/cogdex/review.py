@@ -7,7 +7,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from cogdex.extract import ExtractedField, Extraction, extract
+from cogdex.extract import KIND_LABELS, ExtractedField, Extraction, extract
+from cogdex.insurance import KIND_LABELS as INSURANCE_KINDS
 from cogdex.memory.episodic import DOC_SOURCE, EpisodicMemory, Fact
 
 
@@ -131,6 +132,29 @@ def backfill(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review
     return created
 
 
+_INSURANCE_KIND = "insurance kind"
+_POLICY_DETAILS = {"member id", "group number", "policy number", "policy ends"}
+
+
+def _named_for_policy(kind: str, fields: list[ExtractedField]) -> list[ExtractedField]:
+    """"policy number" → "car insurance policy number", for an insurance document.
+
+    A person has several policies. Saved under the bare label, the car policy's
+    number would replace the home policy's, or sit beside the wrong kind.
+    """
+    if kind != "renters" and kind not in INSURANCE_KINDS:
+        return fields
+    typed = (f.object.strip() for f in fields if f.predicate.strip() == _INSURANCE_KIND)
+    policy = (next(typed, "") or KIND_LABELS[kind]).lower()
+    return [
+        ExtractedField(f"{policy} {f.predicate.strip()}", f.object)
+        if f.predicate.strip() in _POLICY_DETAILS
+        else f
+        for f in fields
+        if f.predicate.strip() != _INSURANCE_KIND
+    ]
+
+
 def confirm(
     conn: sqlite3.Connection,
     review_id: int,
@@ -150,7 +174,7 @@ def confirm(
 
     memory = EpisodicMemory(conn)
     saved: list[dict] = []
-    for field in fields:
+    for field in _named_for_policy(review.kind, fields):
         predicate = field.predicate.strip()
         value = field.object.strip()
         if not predicate or not value:

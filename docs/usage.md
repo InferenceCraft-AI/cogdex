@@ -55,27 +55,20 @@ clearer image of the same page, or store the correct value as a [fact](#store-fa
 
 ### Rebuilding the index
 
-Ingest is incremental and never removes anything, so deleted or renamed files linger
-in the index. To rebuild from scratch:
+`ingest` is incremental and never removes anything. To read everything again:
 
 ```bash
-uv run cogdex reindex              # clears the index, re-reads the sync folder
-uv run cogdex reindex ~/Documents  # rebuild from somewhere else instead
+uv run cogdex reindex              # reads every known document again
+uv run cogdex reindex ~/Documents  # index only this folder instead
 uv run cogdex reindex --yes        # skip the confirmation prompt
 ```
 
-```
-Cleared 9 document(s). Re-reading /Users/you/Documents/Cogdex_Sync …
-Indexed 36 chunks from /Users/you/Documents/Cogdex_Sync
-```
+Without a path, each document replaces its own earlier reading. One that cannot be
+read now (a damaged file, a disk that is not connected) keeps what was read before,
+and if the sync folder is missing or empty nothing changes. Facts are kept.
 
-Two things to know. Your stored facts survive — only `documents` and `chunks` are
-cleared. And the rebuild is scoped to the path you give it, so anything previously
-ingested from outside that folder disappears from the index; re-add it with
-`cogdex ingest`.
-
-The clear and the re-ingest run in one transaction. If Ollama dies halfway through,
-the whole thing rolls back and your old index is still there rather than half-built.
+With a path, the index is cleared first, so documents from anywhere else are dropped.
+That runs in one transaction: if it fails, your old index is still there.
 
 Reach for `reindex` after changing `COGDEX_CHUNK_SIZE`, swapping embedding models, or
 improving OCR handling — anything where the existing chunks were built by older code.
@@ -184,9 +177,13 @@ uv run cogdex sync
 Watches `~/Documents/Cogdex_Sync`. New or modified files are queued in
 `sync_jobs` and indexed in the background. A file that cannot be read does not
 stall the queue. Cogdex records why, announces it once, and lists it under
-**Memory & Index → Files** in **Couldn’t read** until the file is fixed or
+**Documents** in **Couldn’t read** until the file is fixed or
 removed. That includes a PDF that needs a password, a damaged file, a file with
 no readable text, and types such as Excel that it cannot open yet.
+
+Renaming or moving a file inside the folder keeps the details saved from it. Deleting
+a file removes them. If the whole folder goes missing or is unexpectedly empty,
+Cogdex removes nothing and says so under **Documents**.
 
 Check the queue at any time:
 

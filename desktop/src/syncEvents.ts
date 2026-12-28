@@ -1,4 +1,5 @@
-import type { SyncEvent } from "./types";
+import { docTitle } from "./labels.ts";
+import type { SyncEvent } from "./types.ts";
 
 const VERBS: Record<Exclude<SyncEvent["kind"], "skipped">, string> = {
   added: "Added",
@@ -21,7 +22,7 @@ export function describeSyncEvents(events: SyncEvent[]): string {
   for (const kind of ["added", "updated", "removed"] as const) {
     const batch = [...latest.values()].filter((e) => e.kind === kind);
     if (!batch.length) continue;
-    let part = `${VERBS[kind]} ${batch.length === 1 ? batch[0].name : `${batch.length} files`}`;
+    let part = `${VERBS[kind]} ${batch.length === 1 ? docTitle(batch[0].name) : `${batch.length} files`}`;
     const facts = batch.reduce((sum, e) => sum + (e.facts_removed ?? 0), 0);
     if (facts) part += ` and ${facts} saved detail${facts === 1 ? "" : "s"}`;
     parts.push(part);
@@ -30,7 +31,7 @@ export function describeSyncEvents(events: SyncEvent[]): string {
   if (skipped.length === 1) {
     parts.push(`Couldn't read ${skipped[0].name}: ${skipped[0].reason || "it may be damaged"}`);
   } else if (skipped.length) {
-    parts.push(`Couldn't read ${skipped.length} files. See Memory & Index → Files`);
+    parts.push(`Couldn't read ${skipped.length} files. See Documents`);
   }
   return parts.join(" · ");
 }

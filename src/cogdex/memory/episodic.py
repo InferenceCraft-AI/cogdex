@@ -64,16 +64,25 @@ class EpisodicMemory:
         cursor = self.conn.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
         return cursor.rowcount > 0
 
+    def _sources(self, path: str) -> list[str]:
+        """Every source_msg_id that means "saved from this document"."""
+        # Older facts point at the review id instead of the document.
+        legacy = self.conn.execute("SELECT id FROM reviews WHERE path = ?", (path,))
+        return [f"{DOC_SOURCE}{path}", *(f"review:{row[0]}" for row in legacy)]
+
+    def move_document(self, old: str, new: str) -> None:
+        """Link facts saved from ``old`` to ``new``, after a rename or move."""
+        for source in self._sources(old):
+            self.conn.execute(
+                "UPDATE facts SET source_msg_id = ? WHERE source_msg_id = ?",
+                (f"{DOC_SOURCE}{new}", source),
+            )
+
     def forget_from_documents(self, paths: list[str]) -> int:
         """Delete facts that were saved from these documents' reviews."""
         removed = 0
         for path in paths:
-            # Older facts point at the review id instead of the document.
-            legacy = [
-                f"review:{row[0]}"
-                for row in self.conn.execute("SELECT id FROM reviews WHERE path = ?", (path,))
-            ]
-            for source in (f"{DOC_SOURCE}{path}", *legacy):
+            for source in self._sources(path):
                 removed += self.conn.execute(
                     "DELETE FROM facts WHERE source_msg_id = ?", (source,)
                 ).rowcount

@@ -79,11 +79,14 @@ from cogdex.review import (
     pending_under,
 )
 from cogdex.sync.worker import (
+    SYNC_DIR_MISSING_KEY,
     FolderWatcher,
     current_sync_dir,
     latest_event_id,
     recent_events,
     skipped_files,
+    sync_dir_missing,
+    reread_all,
     save_sync_dir,
 )
 
@@ -507,6 +510,7 @@ def setup_status(conn: sqlite3.Connection = Depends(get_conn)) -> SetupStatus:
         models=models,
         db_path=str(settings.resolved_db_path),
         sync_dir=str(current_sync_dir(conn, settings)),
+        sync_dir_missing=sync_dir_missing(conn),
         embedding_dim=settings.embedding_dim,
         documents=counts["documents"],
         chunks=counts["chunks"],
@@ -530,7 +534,7 @@ def setup_prepare() -> PrepareResponse:
         try:
             install_engine(settings)
         except OllamaError as exc:
-            raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+            raise HTTPException(status_code=503, detail=friendly_engine_error(exc, downloading=True)) from exc
 
     running = ensure_engine_running(settings)
     if not running:
@@ -539,13 +543,13 @@ def setup_prepare() -> PrepareResponse:
             engine_installed=engine_installed(settings),
             engine_running=False,
             models_ready=False,
-            message="Couldn't start the private engine. Quit Cogdex and open it again.",
+            message="Cogdex couldn’t start its assistant. Quit Cogdex and open it again.",
         )
 
     try:
         pulled = ensure_models(settings)
     except OllamaError as exc:
-        raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+        raise HTTPException(status_code=503, detail=friendly_engine_error(exc, downloading=True)) from exc
 
     return PrepareResponse(
         ready=True,
@@ -562,7 +566,25 @@ def reindex(
     request: ReindexRequest,
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> ReindexResponse:
-    path = Path(request.path).expanduser() if request.path else current_sync_dir(conn, settings)
+    if not request.path:
+        before = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        try:
+            _, chunks = reread_all(conn, settings)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=422, detail="macOS did not allow Cogdex to open your folder."
+            ) from exc
+        except OllamaError as exc:
+            raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+        return ReindexResponse(
+            path=str(current_sync_dir(conn, settings)),
+            documents_cleared=before,
+            chunks_indexed=chunks,
+        )
+
+    path = Path(request.path).expanduser()
     semantic = SemanticMemory(conn, settings)
 
     # get_conn only commits on a clean return, so a failure here leaves the old
@@ -582,6 +604,7 @@ def reindex(
 
 @app.delete("/index", response_model=DeleteResponse, dependencies=[Depends(verify_token)])
 def clear_index(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteResponse:
+    conn.execute("DELETE FROM settings WHERE key = ?", (SYNC_DIR_MISSING_KEY,))
     return DeleteResponse(deleted=SemanticMemory(conn, settings).clear_index())
 
 
@@ -641,7 +664,7 @@ def erase_personal_data(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteR
     conn.execute("DELETE FROM sync_events")
     conn.execute("DELETE FROM skipped_files")
     conn.execute("DELETE FROM sync_jobs")
-    conn.execute("DELETE FROM settings WHERE key = ?", (PROFILE_KEY,))
+    conn.execute("DELETE FROM settings WHERE key IN (?, ?)", (PROFILE_KEY, SYNC_DIR_MISSING_KEY))
     uninstall_expiry_agent()
     return DeleteResponse(deleted=removed)
 

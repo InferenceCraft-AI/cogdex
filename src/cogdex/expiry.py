@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
 from cogdex import travel
@@ -136,7 +137,9 @@ def _display_name(path: str) -> str:
     """ "DylanWalter_Hayes_DriversLicence.pdf" -> "Dylan Walter Hayes Drivers Licence"."""
     spaced = re.sub(r"[_-]+", " ", Path(path).stem)
     spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", spaced)
-    return re.sub(r"(?<=[a-z]{2})(?=(?:19|20)\d\d\b)", " ", spaced).strip()
+    spaced = re.sub(r"(?<=[a-z]{2})(?=(?:19|20)\d\d\b)", " ", spaced).strip()
+    # "106 Drivers Licence Leo": a scan number says nothing. A year does.
+    return re.sub(r"^(?!(?:19|20)\d\d\b)\d{1,4}\s+(?=[A-Za-z]{2})", "", spaced)
 
 
 # "Which of our documents expire in the next 12 months?", "What expires this year?",
@@ -254,6 +257,39 @@ def answer(question: str, documents: dict[str, str], today: date) -> tuple[str, 
     )
     table = "| Document | Type | Expires | Time left |\n| --- | --- | --- | --- |\n" + rows
     return f"{lead}\n\n{table}", list(dict.fromkeys(Path(e.path).name for e in chosen))
+
+
+_POLICY_TERM = re.compile(
+    r"\bpolicy\s+(?:expiration|expiry|period|term)\b|\b(?:expiration|expiry)\s+date\b",
+    re.IGNORECASE,
+)
+_BETWEEN_TERM_DATES = re.compile(r"\s*(?:to|until|thru|through|-|–)?\s*", re.IGNORECASE)
+
+
+def policy_end_date(text: str) -> date | None:
+    """The date an insurance policy ends, or None if the page does not make it clear.
+
+    Declarations pages print the labels in one column and the dates in another, so
+    no label sits beside its date. The policy term still shows: a start date and
+    then an end date six or twelve months later.
+    """
+    stated = expiry_date(text)
+    if stated:
+        return stated
+    if not _POLICY_TERM.search(text):
+        return None
+    order = _infer_order(text)
+    dates = [
+        (start, end, _settle(resolved, order).primary) for start, end, resolved in _scan(text)
+    ]
+    ends = {
+        last
+        for (_, stop, first), (start, _, last) in pairwise(dates)
+        if _BETWEEN_TERM_DATES.fullmatch(text[stop:start])
+        and first.day == last.day
+        and (last.year - first.year) * 12 + last.month - first.month in (6, 12)
+    }
+    return ends.pop() if len(ends) == 1 else None
 
 
 def _count(n: int) -> str:

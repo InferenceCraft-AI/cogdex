@@ -1,14 +1,16 @@
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openOnMac } from "../files";
+import { plural, shortenHome } from "../labels";
+import type { ChatSummary, ViewId } from "../types";
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
-import type { ChatSummary, ViewId } from "../types";
+import { ProfileButton } from "./ProfileButton";
 
 type Props = {
   view: ViewId;
   onNavigate: (view: ViewId) => void;
   documents: number | null;
-  chunks: number | null;
-  facts: number | null;
+  /** Documents that have expired or soon will. */
+  attention: number;
   sync: SyncState;
   /** Files in the watched folder that could not be read. */
   syncSkipped: number;
@@ -17,37 +19,31 @@ type Props = {
   onOpenChat: (id: number) => void;
   onNewChat: () => void;
   onDeleteChat: (chat: ChatSummary) => void;
+  onToast: (message: string, kind?: "ok" | "bad") => void;
 };
 
 const NAV: { id: ViewId; label: string; icon: string }[] = [
-  { id: "chat", label: "Chat", icon: "chat_bubble" },
-  { id: "memory", label: "Memory & Index", icon: "database" },
-  { id: "setup", label: "Setup", icon: "settings" },
+  { id: "home", label: "Home", icon: "home" },
+  { id: "chat", label: "Ask", icon: "chat_bubble" },
+  { id: "documents", label: "Documents", icon: "folder" },
+  { id: "people", label: "Saved details", icon: "group" },
+  { id: "reminders", label: "Expiry dates", icon: "event" },
 ];
 
 export type SyncState = "starting" | "reading" | "ok" | "offline";
 
-const SYNC: Record<SyncState, { icon: string; label: string; className: string }> = {
-  starting: { icon: "hourglass_empty", label: "Starting…", className: "text-on-surface-variant" },
-  reading: { icon: "sync", label: "Reading new files…", className: "animate-spin text-secondary" },
-  ok: { icon: "check_circle", label: "Up to date", className: "text-secondary" },
-  offline: { icon: "error", label: "Offline", className: "text-error" },
+const SYNC: Record<SyncState, { icon: string; className: string }> = {
+  starting: { icon: "hourglass_empty", className: "text-on-surface-variant" },
+  reading: { icon: "sync", className: "animate-spin text-primary" },
+  ok: { icon: "check_circle", className: "text-primary" },
+  offline: { icon: "error", className: "text-error" },
 };
-
-function shortenHome(path: string) {
-  return path.replace(/^\/Users\/[^/]+/, "~");
-}
-
-function openFolder(path: string) {
-  openPath(path).catch(() => revealItemInDir(path).catch(() => undefined));
-}
 
 export function Sidebar({
   view,
   onNavigate,
   documents,
-  chunks,
-  facts,
+  attention,
   sync,
   syncSkipped,
   syncDir,
@@ -55,81 +51,93 @@ export function Sidebar({
   onOpenChat,
   onNewChat,
   onDeleteChat,
+  onToast,
 }: Props) {
-  const count = (n: number | null) => (n == null ? "—" : n.toLocaleString());
+  const syncLabel = {
+    starting: "Getting ready…",
+    reading: "Reading new documents…",
+    ok: documents ? "Up to date" : "Ready",
+    offline: "Not ready yet",
+  }[sync];
 
   return (
-    <aside className="fixed left-0 top-0 z-50 flex h-full w-sidebar flex-col border-r border-outline-variant/10 bg-surface-container-low shadow-[1px_0_12px_rgba(0,0,0,0.2)]">
-      <div className="mb-4 flex items-center gap-1.5 px-2 pt-6">
-        <div className="flex items-center gap-3 px-2">
-          <BrandMark className="h-11 w-11" />
-          <span className="text-lg font-semibold tracking-tight text-primary">Cogdex</span>
-        </div>
+    <aside className="fixed left-0 top-0 z-50 flex h-full w-sidebar flex-col border-r border-outline-variant/60 bg-surface-container-low">
+      <div className="flex items-center gap-2.5 px-5 pb-5 pt-6">
+        <BrandMark className="h-8 w-8" />
+        <span className="text-[17px] font-semibold tracking-tight">Cogdex</span>
       </div>
 
-      <nav className="space-y-1 px-2">
+      <nav className="space-y-0.5 px-3">
         {NAV.map((item) => {
           const active = view === item.id;
           return (
             <button
               key={item.id}
               type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => onNavigate(item.id)}
-              className={`flex w-full items-center gap-4 rounded-lg px-4 py-2 text-left transition-all ${
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
                 active
-                  ? "bg-surface-container-highest text-primary"
-                  : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+                  ? "bg-primary-soft font-semibold text-primary"
+                  : "text-on-surface hover:bg-surface-container-high"
               }`}
             >
-              <Icon name={item.icon} className="text-lg" />
-              <span className="text-sm font-medium">{item.label}</span>
+              <Icon name={item.icon} filled={active} className="text-[20px]" />
+              <span className="flex-1">{item.label}</span>
+              {item.id === "reminders" && attention > 0 && (
+                <span
+                  aria-label={`${attention} need attention`}
+                  className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
+                >
+                  {attention}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
-      <div className="mt-6 flex min-h-0 flex-1 flex-col px-2">
-        <div className="flex items-center justify-between px-4 pb-2">
-          <span className="font-mono text-[11px] font-medium uppercase tracking-widest text-outline">
-            Recent
-          </span>
+      <div className="mt-6 flex min-h-0 flex-1 flex-col px-3">
+        <div className="flex items-center justify-between px-3 pb-1.5">
+          <span className="text-xs font-medium text-on-surface-variant">Recent questions</span>
           <button
             type="button"
             title="New chat (⌘N)"
+            aria-label="New chat"
             onClick={onNewChat}
-            className="rounded-md p-1 text-on-surface-variant transition hover:bg-surface-container hover:text-on-surface"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-on-surface-variant transition hover:bg-surface-container-high hover:text-on-surface"
           >
-            <Icon name="edit_square" className="text-[16px]" />
+            <Icon name="edit_square" className="text-[17px]" />
           </button>
         </div>
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
           {chats.length === 0 ? (
-            <p className="px-4 py-2 text-[11px] leading-relaxed text-on-surface-variant/70">
-              Chats you start stay here.
+            <p className="px-3 py-1 text-xs leading-relaxed text-on-surface-variant">
+              Questions you ask appear here.
             </p>
           ) : (
             chats.map((chat) => (
               <div
                 key={chat.id}
-                className={`group relative rounded-lg transition-all ${
+                className={`group relative rounded-lg transition ${
                   chat.active && view === "chat"
-                    ? "bg-surface-container-highest text-primary"
-                    : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
+                    ? "bg-surface-container-high"
+                    : "hover:bg-surface-container-high"
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => onOpenChat(chat.id)}
-                  className="w-full py-2 pl-4 pr-9 text-left"
+                  className="w-full py-1.5 pl-3 pr-9 text-left"
                 >
-                  <span className="block truncate text-[13px] font-medium">{chat.title}</span>
+                  <span className="block truncate text-[13px]">{chat.title}</span>
                 </button>
                 <button
                   type="button"
                   title="Delete chat"
                   aria-label={`Delete chat: ${chat.title}`}
                   onClick={() => onDeleteChat(chat)}
-                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-on-surface-variant opacity-0 transition hover:bg-error-container/30 hover:text-error focus:opacity-100 group-hover:opacity-100"
+                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-on-surface-variant opacity-0 transition hover:text-error focus:opacity-100 group-hover:opacity-100"
                 >
                   <Icon name="delete" className="text-[16px]" />
                 </button>
@@ -139,61 +147,48 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="mt-auto border-t border-outline-variant/10 p-4">
-        <div className="rounded-xl border border-outline-variant/5 bg-surface-container-lowest p-4 shadow-inner">
-          <div className="mb-3 space-y-1 font-mono text-[11px] text-on-surface-variant">
-            <div className="flex justify-between">
-              <span>Documents</span>
-              <span>{count(documents)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Chunks</span>
-              <span>{count(chunks)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Memory</span>
-              <span>{count(facts)}</span>
-            </div>
-          </div>
-          <div className="flex items-center justify-between gap-2 border-t border-outline-variant/10 pt-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <Icon
-                name={SYNC[sync].icon}
-                className={`text-[18px] ${SYNC[sync].className}`}
-              />
-              <div className="min-w-0">
-                <p className="text-[12px] font-medium text-on-surface">
-                  {SYNC[sync].label}
-                  {sync === "ok" && syncSkipped > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate("memory")}
-                      className="ml-1 text-error hover:underline"
-                    >
-                      · {syncSkipped} not read
-                    </button>
-                  )}
-                </p>
-                <p
-                  className="truncate text-[10px] text-on-surface-variant"
-                  title={syncDir ?? undefined}
-                >
-                  {syncDir ? `Watching ${shortenHome(syncDir)}` : "Watching your Cogdex folder"}
-                </p>
-              </div>
-            </div>
-            {syncDir && (
+      <div className="border-t border-outline-variant/60 p-3">
+        <div className="flex items-center gap-2.5 px-3 py-1.5">
+          <Icon name={SYNC[sync].icon} className={`text-[18px] ${SYNC[sync].className}`} />
+          <div className="min-w-0 flex-1 text-xs">
+            <p>{syncLabel}</p>
+            {syncSkipped > 0 && sync !== "offline" && (
               <button
                 type="button"
-                title="Open in Finder"
-                aria-label="Open the watched folder in Finder"
-                onClick={() => openFolder(syncDir)}
-                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-on-surface-variant transition hover:bg-surface-container-high hover:text-on-surface"
+                onClick={() => onNavigate("documents")}
+                className="text-error hover:underline"
               >
-                <Icon name="folder_open" className="text-[18px]" />
+                {plural(syncSkipped, "file")} couldn’t be read
               </button>
             )}
           </div>
+          {syncDir && (
+            <button
+              type="button"
+              title={`Open ${shortenHome(syncDir)} in Finder`}
+              aria-label="Open your Cogdex folder in Finder"
+              onClick={() => openOnMac(syncDir)}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-on-surface-variant transition hover:bg-surface-container-high hover:text-on-surface"
+            >
+              <Icon name="folder_open" className="text-[18px]" />
+            </button>
+          )}
+        </div>
+        <div className="mt-1 flex items-center gap-1">
+          <button
+            type="button"
+            aria-current={view === "settings" ? "page" : undefined}
+            onClick={() => onNavigate("settings")}
+            className={`flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
+              view === "settings"
+                ? "bg-primary-soft font-semibold text-primary"
+                : "hover:bg-surface-container-high"
+            }`}
+          >
+            <Icon name="settings" filled={view === "settings"} className="text-[20px]" />
+            Settings
+          </button>
+          <ProfileButton onToast={onToast} />
         </div>
       </div>
     </aside>

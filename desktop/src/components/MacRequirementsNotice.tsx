@@ -44,9 +44,9 @@ export function MacRequirementsNotice({ setupComplete, className = "" }: Props) 
 
   return (
     <div
-      className={`flex items-start gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 text-sm text-amber-100 ${className}`}
+      className={`flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-soft p-4 text-sm text-on-surface ${className}`}
     >
-      <Icon name="warning" className="mt-0.5 text-base text-amber-300" />
+      <Icon name="warning" className="mt-0.5 text-base text-warn" />
       <div className="flex flex-col gap-1">
         {warnings.map((warning) => (
           <p key={warning}>{warning}</p>

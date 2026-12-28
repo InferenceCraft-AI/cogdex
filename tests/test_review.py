@@ -62,3 +62,26 @@ def test_dismiss_saves_nothing(tmp_path) -> None:
     review = upsert_from_text(conn, "/docs/Kevin_Passport.pdf", MRZ)
     dismiss(conn, review.id)
     assert EpisodicMemory(conn).recall() == []
+
+
+def test_two_policies_for_one_person_are_kept_apart(tmp_path) -> None:
+    from cogdex.extract import Extraction
+    from cogdex.review import upsert
+
+    with Database(tmp_path / "policies.db", embedding_dim=768) as conn:
+        for kind, label, number in (
+            ("car", "Car insurance", "HA-5521"),
+            ("renters", "Renters insurance", "HO4-778201"),
+        ):
+            fields = (
+                ExtractedField("policy number", number),
+                ExtractedField("insurance kind", label),
+            )
+            review = upsert(conn, Extraction(f"/docs/{kind}.pdf", kind, "Sam Rivera", fields))
+            assert review is not None
+            confirm(conn, review.id, "Sam Rivera", list(fields))
+        saved = {f["predicate"]: f["object"] for f in EpisodicMemory(conn).recall()}
+    assert saved == {
+        "car insurance policy number": "HA-5521",
+        "renters insurance policy number": "HO4-778201",
+    }

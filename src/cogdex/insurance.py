@@ -6,7 +6,8 @@ in code, before the model sees any context.
 """
 
 import re
-from pathlib import Path
+
+from cogdex.expiry import _display_name
 
 # Order is the order kinds are listed in when asking the user to choose.
 KIND_LABELS = {
@@ -29,17 +30,24 @@ _QUESTION_WORDS = {
     "life": r"life",
 }
 
-# Scored per document; the kind with the most hits wins. A car policy that lists
-# "medical payments" coverage still outscores health on auto/vehicle/VIN terms.
+# Line of business decides the kind. A carrier name does not: Progressive sells
+# renters policies as well as car policies, and "medical payments" is a coverage
+# on both. Brands are only a fallback when the page never says what it covers.
 _DOCUMENT_MARKERS = {
-    "health": r"aetna|cigna|blue cross|blue shield|bcbs|united ?healthcare|humana|kaiser|"
-    r"anthem|health|medical|ppo|hmo|epo|pos(?: ii)?|rx\w*|member id|payer",
+    "health": r"health|medical|ppo|hmo|epo|pos(?: ii)?|rx\w*|member id|payer",
     "dental": r"dental|delta dental",
     "vision": r"vision|vsp|eyemed",
-    "car": r"auto|automobile|vehicle|vin|geico|progressive|state farm|allstate|"
-    r"liberty mutual|collision|bodily injury",
-    "home": r"homeowners?|renters?|dwelling|hazard",
+    "car": r"auto|automobile|vehicle|vin|collision|bodily injury",
+    "home": r"homeowners?|renters?|dwelling|hazard|ho-?[34]\b",
     "life": r"term life|whole life|life policy|death benefit|beneficiary",
+}
+_BRAND_MARKERS = {
+    "health": r"aetna|cigna|blue cross|blue shield|bcbs|united ?healthcare|humana|kaiser|anthem",
+    "dental": r"delta dental",
+    "vision": r"vsp|eyemed",
+    "car": r"geico|progressive|state farm|allstate|liberty mutual",
+    "home": r"",
+    "life": r"",
 }
 
 # Without one of these a document merely mentioning "medical" or "vehicle" is not a card.
@@ -62,6 +70,7 @@ def _compile(patterns: dict[str, str]) -> dict[str, re.Pattern[str]]:
 
 _QUESTION = _compile(_QUESTION_WORDS)
 _DOCUMENT = _compile(_DOCUMENT_MARKERS)
+_BRAND = _compile({kind: pattern for kind, pattern in _BRAND_MARKERS.items() if pattern})
 
 
 def asks_about_insurance(text: str) -> bool:
@@ -84,10 +93,21 @@ def classify(text: str) -> str | None:
         if len(named) == 1:
             return named[0]
     scores = {kind: len(pattern.findall(text)) for kind, pattern in _DOCUMENT.items()}
+    if not any(scores.values()):
+        scores = {kind: len(_BRAND[kind].findall(text)) if kind in _BRAND else 0 for kind in KIND_LABELS}
     best = max(scores.values())
     if not best:
         return None
     return next(kind for kind in KIND_LABELS if scores[kind] == best)
+
+
+def is_renters(text: str) -> bool:
+    """Whether a home policy covers a tenant's belongings and not the building."""
+    if re.search(r"\bho-?4\b", text, re.IGNORECASE):
+        return True
+    if re.search(r"\bho-?[3568]\b|\bdwelling\b", text, re.IGNORECASE):
+        return False
+    return bool(re.search(r"\brenters?\b", text, re.IGNORECASE))
 
 
 def group_by_kind(documents: dict[str, str]) -> dict[str, list[str]]:
@@ -101,7 +121,7 @@ def group_by_kind(documents: dict[str, str]) -> dict[str, list[str]]:
 
 
 def _describe(kind: str, sources: list[str]) -> str:
-    names = ", ".join(Path(source).name for source in sources)
+    names = ", ".join(_display_name(source) for source in sources)
     return f"{KIND_LABELS[kind]} ({names})"
 
 

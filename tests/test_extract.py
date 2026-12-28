@@ -15,6 +15,12 @@ Group Number 445566
 Subscriber DYLAN HAYES
 """
 
+CAR = """
+GEICO Auto Insurance Identification Card
+Policy Number 6123-45-67-89
+Vehicle 2021 Toyota RAV4
+"""
+
 VISA = "Given Name\nKEVIN\n18MAR 1992\nExpiration Date\n14OCT2028\nVisa Type /Class"
 
 
@@ -36,6 +42,21 @@ def test_bad_mrz_does_not_invent_a_review() -> None:
     assert extract("/docs/Kevin_Passport.pdf", corrupted) is None
 
 
+RENTERS = """
+Policy Number:
+Named Insured:
+Homeowners Declaration Page
+Progressive Specialty Insurance Agency
+Agent Code:
+444738
+HO4-778201
+SAM RIVERA AND MAYA RIVERA
+Plan Type: HO4
+Renters Protection Policy
+Medical Payments to Others
+"""
+
+
 def test_insurance_card_fields() -> None:
     found = extract("/docs/Dylan_Aetna.pdf", AETNA)
     assert found is not None
@@ -45,6 +66,28 @@ def test_insurance_card_fields() -> None:
     assert values["member id"] == "W4815 16234"
     assert values["group number"] == "445566"
     assert values["insurance kind"] == "Health insurance"
+
+
+def test_renters_policy_does_not_take_the_next_label_as_the_policy_number() -> None:
+    found = extract("/docs/4417_Renters_Insurance.pdf", RENTERS)
+    assert found is not None
+    assert found.kind == "renters"
+    assert found.subject == "Sam Rivera and Maya Rivera"
+    values = {field.predicate: field.object for field in found.fields}
+    assert values["policy number"] == "HO4-778201"
+    assert values["insurance kind"] == "Renters insurance"
+    assert "policy ends" not in values
+    assert "Named" not in values.values()
+    assert "4417" not in found.subject
+
+
+def test_a_hyphenated_car_policy_number_is_still_read() -> None:
+    found = extract("/docs/Car_Insurance_Card.pdf", CAR)
+    assert found is not None
+    assert found.kind == "car"
+    values = {field.predicate: field.object for field in found.fields}
+    assert values["policy number"] == "6123-45-67-89"
+    assert values["insurance kind"] == "Car insurance"
 
 
 def test_visa_keeps_the_expiry_for_confirmation() -> None:
@@ -66,3 +109,83 @@ def test_travel_history_is_skipped() -> None:
         "OMB No. 1651-0111 Expiration Date: 07/31/2025"
     )
     assert extract("/docs/I94.pdf", text) is None
+
+
+def _policy(text: str, path: str = "/docs/Car_Insurance.pdf") -> tuple[str, str | None]:
+    found = extract(path, text)
+    assert found is not None
+    values = {field.predicate: field.object for field in found.fields}
+    return found.subject, values.get("policy number")
+
+
+def test_a_vin_is_not_the_policy_number() -> None:
+    text = (
+        "Auto Insurance Card\nPolicy Number: 900123456\n"
+        "Vehicle VIN 1HGCM82633A004352\nNamed Insured: Sam Rivera\n"
+    )
+    assert _policy(text) == ("Sam Rivera", "900123456")
+
+
+def test_a_claims_phone_is_not_the_policy_number() -> None:
+    text = "Auto Insurance\nPolicy Number 900123456\nClaims 1-800-555-0199\n"
+    assert _policy(text)[1] == "900123456"
+
+
+def test_column_headings_are_not_the_person_insured() -> None:
+    text = (
+        "Auto Insurance\nPolicy Number: AB1234567\n"
+        "EFFECTIVE DATE EXPIRATION DATE\nNamed Insured: Sam Rivera\n"
+    )
+    assert _policy(text) == ("Sam Rivera", "AB1234567")
+
+
+def test_an_agent_code_is_not_the_policy_number() -> None:
+    text = (
+        "Renters Insurance Declarations\nPolicy Number: Named Insured:\n"
+        "901234567\nSam Rivera\nAgent Code: 444738\n"
+    )
+    assert _policy(text, "/docs/4417_Renters_Insurance.pdf") == ("Sam Rivera", "901234567")
+
+
+def test_an_unclear_policy_number_is_left_out() -> None:
+    text = (
+        "Renters Insurance\nMember ID AB12345\nPolicy Number:\nNamed Insured:\n"
+        "HO4-778201\nRX9-556677\n"
+    )
+    assert _policy(text, "/docs/4417_Renters_Insurance.pdf") == ("", None)
+
+
+def _values(text: str) -> dict[str, str]:
+    found = extract("/docs/Insurance.pdf", text)
+    assert found is not None
+    return {field.predicate: field.object for field in found.fields}
+
+
+def test_a_homeowners_policy_is_not_called_renters() -> None:
+    text = (
+        "Homeowners Insurance HO3\nPolicy Number: HX445566\n"
+        "Coverage A Dwelling $300,000\nRenters discount: none\n"
+    )
+    assert _values(text)["insurance kind"] == "Home insurance"
+
+
+def test_policy_end_is_read_when_labels_and_dates_are_apart() -> None:
+    text = (
+        "Renters Insurance\nPolicy Number: HX445566\nTransaction date: 3/20/2026\n"
+        "03/20/2026\n03/20/2027\nPlan Type: HO4\nPolicy Inception:\nPolicy Expiration:\n"
+        "Countersigned 03/19/2026\n"
+    )
+    assert _values(text)["policy ends"] == "2027-03-20"
+
+
+def test_policy_end_is_read_beside_its_label() -> None:
+    text = "Auto Insurance\nPolicy Number: HX445566\nExpiration Date: 04/30/2027\n"
+    assert _values(text)["policy ends"] == "2027-04-30"
+
+
+def test_unrelated_dates_are_not_a_policy_end() -> None:
+    text = (
+        "Auto Insurance\nPolicy Number: HX445566\nPolicy Expiration:\n"
+        "Printed 04/30/2026\nBorn 01/22/1985\n"
+    )
+    assert "policy ends" not in _values(text)

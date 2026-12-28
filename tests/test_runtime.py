@@ -33,7 +33,7 @@ def test_friendly_error_when_engine_missing(monkeypatch) -> None:
     monkeypatch.setattr("cogdex.inference.runtime.engine_installed", lambda *_a, **_k: False)
     text = friendly_engine_error(OllamaError("Cannot reach Ollama"))
     assert "Ollama" not in text
-    assert "downloading" in text.lower()
+    assert "download" in text.lower()
 
 
 def test_friendly_error_for_missing_models() -> None:
@@ -240,3 +240,18 @@ def test_start_engine_remembers_the_process(
     stop_engine()
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+def test_setup_errors_say_what_went_wrong() -> None:
+    from cogdex.inference.runtime import friendly_engine_error
+
+    def shown(message: str, downloading: bool = True) -> str:
+        return friendly_engine_error(OllamaError(message), downloading=downloading)
+
+    old = "Ollama error (500): pull model manifest: 412: requires a newer version of Ollama."
+    assert "too old" in shown(old)
+    assert "out of space" in shown("Ollama error (500): write blobs: no space left on device")
+    assert "internet" in shown("Ollama error (500): dial tcp: lookup registry: no such host")
+    assert "internet" in shown("Ollama request failed: The read operation timed out")
+    # Answering a question never uses the internet, so it must not be blamed.
+    assert "internet" not in shown("Ollama request failed: The read operation timed out", False)

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchSetupStatus, prepareEngine } from "../api";
+import { BrandMark } from "../components/BrandMark";
 import { Icon } from "../components/Icon";
 import { MacRequirementsNotice } from "../components/MacRequirementsNotice";
+import { plural } from "../labels";
 import type { SetupStatus } from "../types";
 
 type StepState = "done" | "active" | "pending";
@@ -23,6 +25,8 @@ export function SetupWizard({
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(status?.user_message ?? "");
+  // Kept apart from `message`: the status refresh after a failure would replace it.
+  const [failure, setFailure] = useState("");
 
   const engineOk = !!status?.ollama_reachable;
   const chatOk = !!status?.models.find((m) => m.role === "chat")?.present;
@@ -38,14 +42,14 @@ export function SetupWizard({
   }[] = [
     {
       key: "engine",
-      title: "Starting private engine",
+      title: "Starting Cogdex",
       subtitle: engineOk
         ? "Running only on this Mac"
         : busy
-          ? "Downloading and starting… this needs the internet once (~160 MB)"
+          ? "Downloading. This needs the internet once (about 180 MB)"
           : "A one-time download is needed",
       state: engineOk ? "done" : "active",
-      badge: engineOk ? "READY" : busy ? "DOWNLOADING" : undefined,
+      badge: engineOk ? "Ready" : busy ? "Downloading" : undefined,
     },
     {
       key: "chat",
@@ -53,32 +57,32 @@ export function SetupWizard({
       subtitle: chatOk
         ? "Ready to answer from your files"
         : engineOk
-          ? "This can take a few minutes (~2 GB)"
-          : "Waiting for the engine…",
+          ? "About 2 GB, so this can take a while on slow internet"
+          : "Waiting…",
       state: !engineOk ? "pending" : chatOk ? "done" : "active",
-      badge: chatOk ? "READY" : engineOk ? "DOWNLOADING" : undefined,
+      badge: chatOk ? "Ready" : engineOk && busy ? "Downloading" : undefined,
     },
     {
       key: "embed",
       title: "Preparing document search",
       subtitle: embedOk
-        ? "Your files can be found by meaning"
+        ? "Ready to search your documents"
         : chatOk
           ? "Almost done…"
           : "Waiting…",
       state: !chatOk ? "pending" : embedOk ? "done" : "active",
-      badge: embedOk ? "READY" : chatOk ? "DOWNLOADING" : undefined,
+      badge: embedOk ? "Ready" : chatOk && busy ? "Downloading" : undefined,
     },
     {
       key: "library",
-      title: "Creating your private library",
+      title: "Setting up your library",
       subtitle: status
         ? status.documents
-          ? `${status.documents} document(s) on this Mac`
-          : "Empty — add files after setup"
+          ? `${plural(status.documents, "document")} on this Mac`
+          : "You can add documents next"
         : "Waiting…",
       state: !embedOk ? "pending" : "done",
-      badge: embedOk ? "READY" : undefined,
+      badge: embedOk ? "Ready" : undefined,
     },
   ];
 
@@ -91,6 +95,7 @@ export function SetupWizard({
 
   async function runPrepare() {
     setBusy(true);
+    setFailure("");
     try {
       const result = await prepareEngine();
       setMessage(result.message);
@@ -100,7 +105,7 @@ export function SetupWizard({
         onAuthError();
         return;
       }
-      setMessage(error instanceof Error ? error.message : "Setup could not finish.");
+      setFailure(error instanceof Error ? error.message : "Setup could not finish. Try again.");
       try {
         await refresh();
       } catch {
@@ -119,34 +124,32 @@ export function SetupWizard({
   }, []);
 
   return (
-    <div className="relative flex min-h-[calc(100vh-4rem)] w-full items-center justify-center overflow-hidden p-4">
-      <div className="pointer-events-none absolute inset-0 z-0">
-        <div className="absolute top-1/4 left-1/4 h-96 w-96 animate-pulse rounded-full bg-secondary/10 blur-[120px]" />
-        <div className="absolute right-1/4 bottom-1/4 h-96 w-96 rounded-full bg-primary/5 blur-[100px]" />
-      </div>
-
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden p-4">
       <div className="relative z-10 flex w-full max-w-2xl flex-col gap-10 rounded-2xl border border-outline-variant/20 bg-surface-container/60 p-10 shadow-2xl backdrop-blur-3xl">
         <div className="flex flex-col gap-2">
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-outline-variant/10 bg-surface-container-high shadow-sm">
-            <Icon
-              name="settings"
-              className={`text-lg text-primary ${busy || !ready ? "animate-spin" : ""}`}
-            />
-          </div>
+          <BrandMark className="mb-4 h-12 w-12" />
           <h1 className="text-[32px] font-semibold tracking-tight text-on-surface">
-            Setting up Cogdex
+            Getting Cogdex ready
           </h1>
           <p className="text-base text-on-surface-variant">
-            {message ||
-              "Preparing your private assistant. Nothing you index leaves this Mac."}
+            {(!failure && message) ||
+              "This happens once. Your documents never leave this Mac."}
           </p>
+          {failure && !ready && (
+            <p
+              role="alert"
+              className="mt-2 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-on-surface"
+            >
+              {failure}
+            </p>
+          )}
         </div>
 
         <MacRequirementsNotice setupComplete={ready} className="-mt-4" />
 
         <div className="flex flex-col gap-4">
           {steps.map(({ key, ...step }) => (
-            <StepRow key={key} {...step} />
+            <StepRow key={key} {...step} stopped={!busy && !!failure} />
           ))}
         </div>
 
@@ -179,7 +182,7 @@ export function SetupWizard({
                   : "cursor-not-allowed bg-surface-variant text-on-surface-variant opacity-50"
               }`}
             >
-              Add your files
+              Start using Cogdex
               <Icon name="arrow_forward" />
             </button>
           </div>
@@ -194,11 +197,13 @@ function StepRow({
   subtitle,
   state,
   badge,
+  stopped,
 }: {
   title: string;
   subtitle: string;
   state: StepState;
   badge?: string;
+  stopped: boolean;
 }) {
   const shell =
     state === "active"
@@ -209,19 +214,16 @@ function StepRow({
 
   return (
     <div className={`flex items-center gap-4 rounded-lg border p-4 transition ${shell}`}>
-      {state === "active" && (
-        <>
-          <div className="absolute inset-y-0 left-0 w-[45%] bg-primary/5" />
-          <div className="absolute bottom-0 left-0 h-[2px] w-[45%] bg-primary" />
-        </>
-      )}
       <div className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center">
         {state === "done" && (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary-container/20">
-            <Icon name="check_circle" className="text-lg text-secondary" filled />
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-soft">
+            <Icon name="check_circle" className="text-lg text-primary" filled />
           </div>
         )}
-        {state === "active" && (
+        {state === "active" && stopped && (
+          <Icon name="error" className="text-2xl text-error" />
+        )}
+        {state === "active" && !stopped && (
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-outline-variant/30 border-t-primary" />
         )}
         {state === "pending" && (
@@ -238,7 +240,7 @@ function StepRow({
         <span
           className={`relative z-10 rounded-md px-2 py-1 text-[11px] tracking-wide ${
             state === "done"
-              ? "bg-secondary/10 text-secondary"
+              ? "bg-primary-soft text-primary"
               : "bg-primary/10 text-primary"
           }`}
         >

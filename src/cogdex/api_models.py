@@ -196,6 +196,7 @@ class SetupStatus(BaseModel):
     models: list[ModelStatus]
     db_path: str
     sync_dir: str
+    sync_dir_missing: bool = False
     embedding_dim: int
     documents: int
     chunks: int

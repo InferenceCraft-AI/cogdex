@@ -31,7 +31,7 @@ The install page shows how.
 
 Supported files: PDF, Word, RTF, OpenDocument, text, Markdown, and images including HEIC.
 
-If a file cannot be read, Cogdex says so and lists it under **Memory & Index → Files**,
+If a file cannot be read, Cogdex says so and lists it under **Documents**,
 in **Couldn’t read**. That includes a PDF that needs a password, a damaged file, a
 file with no readable text, and types it cannot open yet, such as Excel. A
 password-locked PDF stays unread until you add an unlocked copy.

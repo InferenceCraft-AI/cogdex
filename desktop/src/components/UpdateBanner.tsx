@@ -5,7 +5,7 @@ import { UPDATE_OFFER_EVENT } from "../appUpdate";
 import { Icon } from "./Icon";
 
 /**
- * Shows an update card only after the user taps Check for updates in Setup.
+ * Shows an update card only after the user taps Check for updates in Settings.
  * Nothing is downloaded until they click Update.
  */
 export function UpdateBanner() {
@@ -32,13 +32,13 @@ export function UpdateBanner() {
   return (
     <div className="fixed bottom-6 right-6 z-[150] w-full max-w-sm rounded-2xl border border-outline-variant/20 bg-surface-container-high px-5 py-4 shadow-2xl">
       <div className="flex gap-3">
-        <Icon name="system_update_alt" className="mt-0.5 text-[22px] text-secondary" />
+        <Icon name="system_update_alt" className="mt-0.5 text-[22px] text-primary" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-on-surface">Cogdex {offer.version} is available</p>
           <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-on-surface-variant">
             {failed
               ? "Couldn't install the update. Check your connection and try again."
-              : notes || "Your documents, memory and chats stay as they are."}
+              : notes || "Your documents, saved details and questions stay as they are."}
           </p>
         </div>
       </div>
@@ -65,7 +65,7 @@ export function UpdateBanner() {
                 setFailed(true);
               });
           }}
-          className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-container disabled:opacity-50"
+          className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-on-primary hover:opacity-90 disabled:opacity-50"
         >
           {installing ? "Installing…" : "Update"}
         </button>

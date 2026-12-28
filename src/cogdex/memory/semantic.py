@@ -4,6 +4,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlite_vec import serialize_float32
@@ -658,7 +659,14 @@ class SemanticMemory:
             text = text.replace(bad, good)
         return text
 
-    def ingest_file(self, path: Path) -> int:
+    def ingest_file(self, path: Path, *, reread: bool = False) -> int:
+        """Index one file. ``reread`` indexes it again even if its text is unchanged.
+
+        Nothing is written until the file has been read and embedded, so a failure
+        leaves any earlier version in place.
+        """
+        # When reading began, not ended: an edit made meanwhile is newer than this.
+        started = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
         text = self.read_text(path)
         if not text.strip():
             raise NoReadableText(
@@ -672,8 +680,11 @@ class SemanticMemory:
             "SELECT 1 FROM documents WHERE path = ? AND content_hash = ?",
             (str(path), content_hash),
         ).fetchone()
-        if existing:
+        if existing and not reread:
             self.conn.execute("DELETE FROM skipped_files WHERE path = ?", (str(path),))
+            self.conn.execute(
+                "UPDATE documents SET indexed_at = ? WHERE path = ?", (started, str(path))
+            )
             return 0
 
         chunks = self.chunk_text(text)
@@ -705,13 +716,13 @@ class SemanticMemory:
         self.conn.execute("DELETE FROM skipped_files WHERE path = ?", (str(path),))
         self.conn.execute(
             """
-            INSERT INTO documents (path, content_hash)
-            VALUES (?, ?)
+            INSERT INTO documents (path, content_hash, indexed_at)
+            VALUES (?, ?, ?)
             ON CONFLICT(path) DO UPDATE SET
                 content_hash = excluded.content_hash,
-                indexed_at = datetime('now')
+                indexed_at = excluded.indexed_at
             """,
-            (str(path), content_hash),
+            (str(path), content_hash, started),
         )
         from cogdex.review import upsert_from_text
 
@@ -738,6 +749,34 @@ class SemanticMemory:
             (root, len(prefix), prefix),
         ).fetchall()
         return {row["path"]: row["indexed_at"] for row in rows}
+
+    def same_document(self, path: str) -> str | None:
+        """Another indexed file on disk with the same text: a new name, or a copy."""
+        rows = self.conn.execute(
+            "SELECT other.path FROM documents gone JOIN documents other"
+            " ON other.content_hash = gone.content_hash AND other.path != gone.path"
+            " WHERE gone.path = ? ORDER BY other.id DESC",
+            (path,),
+        ).fetchall()
+        return next((row[0] for row in rows if os.path.isfile(row[0])), None)
+
+    def move_details(self, old: str, new: str) -> None:
+        """Hand everything saved from ``old`` to ``new``, the same document elsewhere."""
+        from cogdex.memory.episodic import EpisodicMemory
+
+        EpisodicMemory(self.conn).move_document(old, new)
+        # Already checked or declined under the old name: do not ask again.
+        answered = self.conn.execute(
+            "SELECT 1 FROM reviews WHERE path = ? AND status != 'pending'", (old,)
+        ).fetchone()
+        if answered:
+            self.conn.execute(
+                "DELETE FROM reviews WHERE path = ? AND status = 'pending'", (new,)
+            )
+            self.conn.execute("UPDATE OR IGNORE reviews SET path = ? WHERE path = ?", (new, old))
+        self.conn.execute(
+            "UPDATE OR IGNORE expiry_notices SET path = ? WHERE path = ?", (new, old)
+        )
 
     def remove_path(self, path: Path) -> int:
         """Forget a file, or every document under a folder. Returns documents removed."""

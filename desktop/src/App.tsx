@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   activateChat,
   clearToken,
   deleteChat,
   ensureBackend,
+  fetchAlerts,
   fetchAppLocation,
   fetchChats,
+  fetchDocuments,
+  fetchFacts,
   fetchReviews,
   fetchSavedChat,
   fetchSetupStatus,
+  fetchSkippedFiles,
   fetchSyncEvents,
+  ingestPath,
   startNewChat,
   reloadTokenFromDisk,
   setToken,
@@ -24,23 +29,31 @@ import { deliverDueNotices, notifyIfInBackground } from "./notifications";
 import { changedPaths, describeSyncEvents } from "./syncEvents";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
-import { Topbar } from "./components/Topbar";
+import { chooseDocuments } from "./files";
+import { docTitle, plural } from "./labels";
+import { suggestions } from "./suggestions";
 import type {
   AskResponse,
   ChatSummary,
   ConnState,
+  Library,
   Review,
   SavedMessage,
   SetupStatus,
   ViewId,
 } from "./types";
 import { ChatView } from "./views/ChatView";
-import { MemoryView } from "./views/MemoryView";
-import { SetupView } from "./views/SetupView";
+import { DocumentsView } from "./views/DocumentsView";
+import { HomeView } from "./views/HomeView";
+import { PeopleView } from "./views/PeopleView";
+import { RemindersView } from "./views/RemindersView";
+import { SettingsView } from "./views/SettingsView";
 import { SetupWizard } from "./views/SetupWizard";
 
+const EMPTY: Library = { documents: [], facts: [], alerts: [], skipped: [] };
+
 export default function App() {
-  const [view, setView] = useState<ViewId>("chat");
+  const [view, setView] = useState<ViewId>("home");
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [needsMove, setNeedsMove] = useState(false);
@@ -54,6 +67,9 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [library, setLibrary] = useState<Library>(EMPTY);
+  const [adding, setAdding] = useState(false);
+  const handedQuestion = useRef<string | null>(null);
   const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
 
   const restoreChat = useCallback(async () => {
@@ -93,6 +109,13 @@ export default function App() {
       const next = await fetchSetupStatus();
       setStatus(next);
       setBootError(null);
+      const [documents, facts, expiry, skipped] = await Promise.all([
+        fetchDocuments(),
+        fetchFacts(),
+        fetchAlerts(),
+        fetchSkippedFiles(),
+      ]);
+      setLibrary({ documents, facts, alerts: expiry.alerts, skipped });
       await loadReviews();
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
@@ -131,7 +154,6 @@ export default function App() {
         await refreshStatus();
         if (!cancelled) {
           setTokenOpen(false);
-          showToast(info.message);
           await restoreChat();
           void deliverDueNotices();
         }
@@ -169,8 +191,7 @@ export default function App() {
   }, [refreshStatus, restoreChat, showToast]);
 
   // The folder watcher works in the background; poll what it changed so new files
-  // show up (counts, Files list, passport reviews) without pressing Refresh.
-  const [syncTick, setSyncTick] = useState(0);
+  // show up (counts, Files list, passport reviews) on their own.
   const [syncPending, setSyncPending] = useState(0);
   const [syncSkipped, setSyncSkipped] = useState(0);
   const backendUp = !!status && !booting && !bootError;
@@ -210,7 +231,6 @@ export default function App() {
           unseen.push(message);
           void notifyIfInBackground(message);
         }
-        setSyncTick((n) => n + 1);
         await refreshStatus();
         const changed = changedPaths(events);
         if ((await fetchReviews()).some((review) => changed.has(review.path))) {
@@ -241,24 +261,6 @@ export default function App() {
     if (status.ollama_reachable) return "pending";
     return "bad";
   }, [booting, status]);
-
-  const connLabel = useMemo(() => {
-    if (booting) return "STARTING";
-    if (!status) return "OFFLINE";
-    if (status.engine_ready || (status.ollama_reachable && status.models.every((m) => m.present))) {
-      return "READY";
-    }
-    if (status.ollama_reachable) return "SETTING UP";
-    return "OFFLINE";
-  }, [booting, status]);
-
-  const engineLabel = useMemo(() => {
-    if (!status) return "Starting Cogdex…";
-    if (status.engine_ready || (status.ollama_reachable && status.models.every((m) => m.present))) {
-      return "Running on this Mac";
-    }
-    return status.user_message || "Setting up on this Mac…";
-  }, [status]);
 
   useEffect(() => {
     if (!status || booting || bootError) return;
@@ -310,8 +312,8 @@ export default function App() {
       title: "Delete this chat?",
       message: (
         <>
-          “{chat.title}” and its messages will be removed. Your documents and Memory are not
-          affected.
+          “{chat.title}” and its messages will be removed. Your documents and saved
+          details are not affected.
         </>
       ),
       confirmLabel: "Delete chat",
@@ -342,6 +344,51 @@ export default function App() {
     void refreshChats();
   }
 
+  async function onAsk(question: string) {
+    handedQuestion.current = question;
+    if (savedChat.length) {
+      await onNewChat();
+    } else {
+      setChatKey((k) => k + 1);
+      setView("chat");
+    }
+  }
+
+  async function onAdd(kind: "files" | "folder") {
+    const paths = await chooseDocuments(kind);
+    if (!paths.length) return;
+    setAdding(true);
+    const failed: string[] = [];
+    let reason = "";
+    try {
+      for (const path of paths) {
+        try {
+          await ingestPath(path);
+        } catch (error) {
+          failed.push(docTitle(path.split("/").pop() || path));
+          reason = error instanceof Error ? error.message : "";
+        }
+      }
+      await refreshStatus();
+      const added = paths.length - failed.length;
+      const done = kind === "folder" ? "Folder added" : `Added ${plural(added, "document")}`;
+      if (!failed.length) showToast(done);
+      else if (paths.length === 1) showToast(`Couldn’t add ${failed[0]}. ${reason}`.trim(), "bad");
+      else showToast(`${done}. Couldn’t read ${failed.join(", ")}`, "bad");
+      const pending = await fetchReviews();
+      if (pending.some((review) => paths.some((path) => review.path.startsWith(path)))) {
+        setReviews(pending);
+        setReviewOpen(true);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn’t add those documents", "bad");
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  const asked = suggestions(library);
+
   if (needsMove) return <MoveToApplications />;
 
   return (
@@ -353,8 +400,7 @@ export default function App() {
           setView(next);
         }}
         documents={status?.documents ?? null}
-        chunks={status?.chunks ?? null}
-        facts={status?.facts ?? null}
+        attention={library.alerts.filter((a) => a.status !== "ok" && a.days_left >= -90).length}
         sync={
           conn === "bad" || bootError
             ? "offline"
@@ -370,29 +416,11 @@ export default function App() {
         onOpenChat={(id) => void onOpenChat(id)}
         onNewChat={() => void onNewChat()}
         onDeleteChat={onDeleteChat}
+        onToast={showToast}
       />
 
       <div className="min-h-screen pl-sidebar">
-        <Topbar
-          conn={conn}
-          connLabel={connLabel}
-          alertsKey={status && !booting ? `${status.documents}:${status.chunks}` : ""}
-          pendingReviews={reviews.length}
-          showTitle={view === "chat" && !showWizard && !bootError}
-          showNewChat={view === "chat" && savedChat.length > 0 && !showWizard}
-          onNewChat={() => void onNewChat()}
-          onToast={showToast}
-          onOpenReviews={() => setReviewOpen(true)}
-          onRefresh={() => {
-            void refreshStatus()
-              .then(() => showToast("Refreshed"))
-              .catch((error) =>
-                showToast(error instanceof Error ? error.message : "Refresh failed", "bad"),
-              );
-          }}
-        />
-
-        <main className="pt-16">
+        <main>
           {bootError && (
             <div className="mx-auto max-w-content px-6 py-10">
               <div className="rounded-2xl border border-error/30 bg-error-container/20 p-6 text-error">
@@ -414,57 +442,71 @@ export default function App() {
               onClose={() => {
                 sessionStorage.setItem("cogdex.wizardDismissed", "1");
                 setShowWizard(false);
-                setView("setup");
+                setView("settings");
               }}
               onStartIndexing={() => {
                 sessionStorage.setItem("cogdex.wizardDismissed", "1");
                 setShowWizard(false);
-                setView("memory");
+                setView("home");
               }}
             />
           )}
 
+          {!bootError && !showWizard && view === "home" && !!status && (
+            <HomeView
+              library={library}
+              ready={conn === "ok"}
+              adding={adding}
+              pendingReviews={reviews.length}
+              onAsk={(question) => void onAsk(question)}
+              onAdd={(kind) => void onAdd(kind)}
+              onOpenReviews={() => setReviewOpen(true)}
+              onNavigate={setView}
+            />
+          )}
+          {!bootError && !showWizard && view === "home" && !status && (
+            <p className="flex h-screen animate-pulse items-center justify-center text-sm text-on-surface-variant">
+              Opening your documents…
+            </p>
+          )}
           {!bootError && !showWizard && view === "chat" && (
             <ChatView
               key={chatKey}
               saved={savedChat}
+              takeQuestion={() => {
+                const question = handedQuestion.current;
+                handedQuestion.current = null;
+                return question;
+              }}
+              suggestions={asked}
               onExchange={onExchange}
-              engineLabel={engineLabel}
-              engineOk={conn === "ok"}
               onAuthError={() => setTokenOpen(true)}
               onToast={showToast}
             />
           )}
-          {!bootError && !showWizard && view === "memory" && (
-            <MemoryView
-              syncTick={syncTick}
-              onAuthError={() => setTokenOpen(true)}
-              onToast={showToast}
-              onChanged={() => void refreshStatus()}
+          {!bootError && !showWizard && view === "documents" && (
+            <DocumentsView
+              documents={library.documents}
+              skipped={library.skipped}
+              syncDir={status?.sync_dir ?? null}
+              folderMissing={!!status?.sync_dir_missing}
+              adding={adding}
               pendingReviews={reviews.length}
-              onNeedReview={(pending) => {
-                setReviews(pending);
-                setReviewOpen(true);
-              }}
-              onNotifyNow={async () => {
-                try {
-                  const count = await deliverDueNotices();
-                  showToast(
-                    count
-                      ? `Sent ${count} notification${count === 1 ? "" : "s"} from Cogdex`
-                      : "No expiry alerts due. macOS may also need notification permission for Cogdex.",
-                  );
-                } catch (error) {
-                  showToast(error instanceof Error ? error.message : "Couldn't notify", "bad");
-                }
-              }}
+              onAdd={(kind) => void onAdd(kind)}
+              onOpenReviews={() => setReviewOpen(true)}
             />
           )}
-          {!bootError && !showWizard && view === "setup" && (
-            <SetupView
+          {!bootError && !showWizard && view === "people" && (
+            <PeopleView facts={library.facts} onChanged={refreshStatus} onToast={showToast} />
+          )}
+          {!bootError && !showWizard && view === "reminders" && (
+            <RemindersView alerts={library.alerts} />
+          )}
+          {!bootError && !showWizard && view === "settings" && (
+            <SettingsView
               status={status}
-              onStatus={setStatus}
-              onAuthError={() => setTokenOpen(true)}
+              ready={conn === "ok"}
+              onChanged={refreshStatus}
               onToast={showToast}
               onOpenWizard={() => {
                 sessionStorage.removeItem("cogdex.wizardDismissed");

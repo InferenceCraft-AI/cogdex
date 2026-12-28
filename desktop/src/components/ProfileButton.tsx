@@ -56,7 +56,7 @@ export function ProfileButton({ onToast }: Props) {
   }
 
   return (
-    <div className="relative ml-2 border-l border-outline-variant/10 pl-4">
+    <div className="relative">
       <input
         ref={inputRef}
         type="file"
@@ -70,7 +70,8 @@ export function ProfileButton({ onToast }: Props) {
       />
       <button
         type="button"
-        title="Add a photo"
+        title="Your photo"
+        aria-label="Your photo"
         onClick={(event) => {
           event.stopPropagation();
           setOpen((v) => !v);
@@ -85,7 +86,7 @@ export function ProfileButton({ onToast }: Props) {
       </button>
       {open && (
         <div
-          className="absolute right-0 top-10 z-50 w-44 overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container py-1 shadow-lg"
+          className="absolute bottom-10 left-0 z-50 w-44 overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container py-1 shadow-lg"
           onClick={(event) => event.stopPropagation()}
         >
           <button

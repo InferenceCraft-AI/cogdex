@@ -20,6 +20,16 @@ def test_classify_tells_health_cards_from_car_policies() -> None:
     assert insurance.classify(CAR_POLICY) == "car"
 
 
+def test_a_renters_policy_is_home_even_when_the_carrier_also_sells_car_insurance() -> None:
+    """Progressive sells both. The page says homeowners and renters, so it is home."""
+    text = (
+        "Policy Number:\nNamed Insured:\nHomeowners Declaration Page\n"
+        "Progressive Specialty Insurance Agency\nPlan Type: HO4\n"
+        "Renters Protection Policy\nMedical Payments to Others\n"
+    )
+    assert insurance.classify(text) == "home"
+
+
 def test_classify_ignores_documents_that_are_not_insurance() -> None:
     """ "Life" on an Aetna card and "Medical" on a record must not make them cards."""
     assert insurance.classify(PASSPORT) is None
@@ -65,7 +75,7 @@ def test_ambiguous_question_asks_which_insurance(tmp_path) -> None:
     result = agent.ask("whats my insurance number")
 
     assert result["answer"] == (
-        "Which insurance do you mean: health (Aetna_Insurance.pdf) or car (Geico.pdf)?"
+        "Which insurance do you mean: health (Aetna Insurance) or car (Geico)?"
     )
     assert result["citations"] == []
     assert prompts == []
@@ -104,7 +114,7 @@ def test_named_kind_that_is_missing_says_so(tmp_path) -> None:
 
     assert result["answer"] == (
         "I couldn't find car insurance in your files. "
-        "The insurance I have is health (Aetna_Insurance.pdf)."
+        "The insurance I have is health (Aetna Insurance)."
     )
     assert prompts == []
 

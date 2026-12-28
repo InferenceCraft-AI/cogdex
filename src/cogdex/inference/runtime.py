@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -269,21 +270,45 @@ def ensure_models(settings: Settings | None = None) -> list[str]:
     return pulled
 
 
-def friendly_engine_error(exc: BaseException) -> str:
-    """User-facing copy for API/UI. Never names Ollama or shell commands."""
+_DISK_FULL = re.compile(r"no space left|disk quota|not enough space")
+_ENGINE_TOO_OLD = re.compile(r"\b412\b|newer version of ollama")
+_NETWORK = re.compile(
+    r"no such host|dial tcp|timed? ?out|timeout|connection (?:reset|refused)|tls|"
+    r"network|max retries|disconnected|\beof\b"
+)
+
+
+def friendly_engine_error(exc: BaseException, *, downloading: bool = False) -> str:
+    """User-facing copy for API/UI: what went wrong, and what to do about it.
+
+    ``downloading`` is set during setup, where a dropped connection is the user's
+    internet and not the engine on this Mac.
+    """
     text = str(exc).lower()
+    if _DISK_FULL.search(text):
+        return "This Mac is out of space. Free up about 5 GB, then try again."
+    if _ENGINE_TOO_OLD.search(text):
+        # The one case that has to name Ollama: the user installed it, and only
+        # they can update it.
+        return (
+            "The Ollama app on this Mac is too old for Cogdex. "
+            "Update Ollama, or quit it and reopen Cogdex, then try again."
+        )
     if "could not download" in text or "internet" in text:
         return str(exc)
+    if downloading and "cannot reach" not in text:
+        if _NETWORK.search(text):
+            return "The download stopped. Check your internet connection, then try again."
+        return "The download didn’t finish. Try again. If it keeps failing, report a problem in Settings."
     if "cannot reach" in text or "connect" in text:
         if not engine_installed():
-            return (
-                "Cogdex is still downloading the private engine. "
-                "Stay on Setup — this needs the internet once."
-            )
-        return "Cogdex isn’t ready yet. Open Setup and wait until it says Ready."
-    if "pull" in text or "no embeddings" in text or "empty chat" in text:
-        return "Cogdex is still finishing a download. Stay on Setup until it says Ready."
-    return "Something went wrong while talking to your files. Try again in a moment."
+            return "Cogdex still needs its one-time download. Open Settings and choose Finish setup."
+        return "Cogdex isn’t ready yet. Give it a minute, then try again."
+    if "pull" in text or "no embeddings" in text or "empty chat" in text or "not found" in text:
+        return "Cogdex still needs its one-time download. Open Settings and choose Finish setup."
+    if "timed out" in text:
+        return "That took too long. Try again, or ask a shorter question."
+    return "Something went wrong while looking through your documents. Try again in a moment."
 
 
 def status_message(
@@ -293,12 +318,12 @@ def status_message(
     models_ready: bool,
 ) -> str:
     if reachable and models_ready:
-        return "Ready. Nothing leaves this Mac."
+        return "Ready. Your documents never leave this Mac."
     if not installed:
         return (
-            "Downloading the private engine. This needs the internet once "
-            "(about 160 MB, then the assistant)."
+            "Downloading what Cogdex needs. This needs the internet once "
+            "(about 180 MB, then the assistant)."
         )
     if not reachable:
-        return "Starting the private engine…"
+        return "Starting Cogdex…"
     return "Downloading the assistant. This can take a few minutes and needs the internet once."

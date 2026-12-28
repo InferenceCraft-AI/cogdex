@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { confirmReview, dismissReview } from "../api";
 import type { Review, ReviewField } from "../types";
+import { docTitle, plural, sentence } from "../labels";
 import { Icon } from "./Icon";
 
 type DraftField = ReviewField & { keep: boolean };
@@ -42,11 +43,11 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
   async function onSave() {
     if (!current) return;
     if (!subject.trim()) {
-      onToast("Add a name these values belong to", "bad");
+      onToast("Add who or what these details are about", "bad");
       return;
     }
     if (!chosen.length) {
-      onToast("Keep at least one field, or discard this read", "bad");
+      onToast("Keep at least one detail, or choose Don’t save", "bad");
       return;
     }
     setBusy(true);
@@ -56,7 +57,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
         subject.trim(),
         chosen.map(({ predicate, object }) => ({ predicate, object: object.trim() })),
       );
-      onToast(`Saved ${saved.facts.length} fact(s) about ${subject.trim()}`);
+      onToast(`Saved ${plural(saved.facts.length, "detail")} for ${subject.trim()}`);
       await finish();
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Couldn't save", "bad");
@@ -70,7 +71,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
     setBusy(true);
     try {
       await dismissReview(current.id);
-      onToast("Discarded. Nothing saved to Memory.");
+      onToast("Nothing was saved");
       await finish();
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Couldn't discard", "bad");
@@ -85,9 +86,9 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
         <div className="border-b border-outline-variant/10 px-6 py-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h3 className="text-lg font-semibold text-on-surface">Confirm what we read</h3>
+              <h3 className="text-lg font-semibold text-on-surface">Check these details</h3>
               <p className="mt-1 text-sm text-on-surface-variant">
-                {current.name} · {current.kind_label}
+                {docTitle(current.name)} · {current.kind_label}
                 {queue.length > 1 ? ` · ${reviews.length - queue.length + 1} of ${reviews.length}` : ""}
               </p>
             </div>
@@ -101,17 +102,18 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
             </button>
           </div>
           <p className="mt-3 text-sm text-on-surface-variant">
-            These values are not in Memory until you save them. Correct anything OCR got wrong.
+            Compare them with your document and fix anything that’s wrong. Nothing is saved until you choose Save.
           </p>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
           <label className="block">
-            <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-on-surface-variant">
-              About
+            <span className="mb-1.5 block text-xs font-medium text-on-surface-variant">
+              Who or what is this about?
             </span>
             <input
               value={subject}
+              placeholder="e.g. Maya Rivera"
               onChange={(event) => setSubject(event.target.value)}
               className="h-11 w-full rounded-lg border border-outline-variant/20 bg-surface-container-highest/50 px-3 text-sm text-on-surface outline-none focus:border-outline"
             />
@@ -138,7 +140,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
                   className="accent-primary"
                 />
                 <span className="w-[140px] shrink-0 text-xs text-on-surface-variant">
-                  {field.predicate}
+                  {sentence(field.predicate)}
                 </span>
                 <input
                   value={field.object}
@@ -150,7 +152,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
                       ),
                     )
                   }
-                  className="h-9 min-w-0 flex-1 rounded-md border border-outline-variant/15 bg-surface-container-lowest px-2 font-mono text-sm text-on-surface outline-none focus:border-outline disabled:opacity-60"
+                  className="h-9 min-w-0 flex-1 rounded-md border border-outline-variant/15 bg-surface-container-lowest px-2 text-sm text-on-surface outline-none focus:border-outline disabled:opacity-60"
                 />
               </label>
             ))}
@@ -164,7 +166,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
             onClick={() => void onDiscard()}
             className="text-sm text-on-surface-variant hover:text-error disabled:opacity-50"
           >
-            Discard
+            Don’t save
           </button>
           <div className="flex gap-2">
             <button
@@ -181,7 +183,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
               onClick={() => void onSave()}
               className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? "Saving…" : "Save to Memory"}
+              {busy ? "Saving…" : "Save"}
             </button>
           </div>
         </div>

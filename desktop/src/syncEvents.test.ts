@@ -10,14 +10,14 @@ function event(id: number, kind: SyncEvent["kind"], name: string, reason?: strin
 test("a file that could not be read says why", () => {
   assert.equal(
     describeSyncEvents([event(1, "added", "A.pdf"), event(2, "skipped", "Tax.pdf", "it needs a password")]),
-    "Added A.pdf · Couldn't read Tax.pdf: it needs a password",
+    "Added A · Couldn't read Tax.pdf: it needs a password",
   );
 });
 
 test("several unreadable files point at the list", () => {
   assert.equal(
     describeSyncEvents([event(1, "skipped", "A.pdf"), event(2, "skipped", "B.xlsx")]),
-    "Couldn't read 2 files. See Memory & Index → Files",
+    "Couldn't read 2 files. See Documents",
   );
 });
 

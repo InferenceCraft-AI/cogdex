@@ -948,3 +948,12 @@ def test_the_users_becomes_the_person_asked_about() -> None:
     assert _name_the_owner(answer, "How long is Ingrid's card valid?").startswith("Ingrid's card")
     assert _name_the_owner(answer, "When does my card expire?").startswith("Your card")
     assert _name_the_owner(answer, "When does the card expire?") == answer
+
+
+def test_an_answer_does_not_open_by_talking_about_documents() -> None:
+    from cogdex.agent import _without_opener
+
+    assert _without_opener("Based on the provided documents, your refund was $5.") == (
+        "Your refund was $5."
+    )
+    assert _without_opener("Your refund was $5.") == "Your refund was $5."

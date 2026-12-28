@@ -431,6 +431,19 @@ _ANSWER_LABEL = re.compile(r"^\W*(?:final )?answer\W*:\W*", re.IGNORECASE | re.M
 _SHOWS_WORKING = re.compile(r"<document\b|\bcontext\b|\bDATE REFERENCE\b|\bKNOWN FACTS\b", re.IGNORECASE)
 
 
+_OPENER = re.compile(
+    r"^(?:based on|according to) (?:the|your) (?:(?:provided|given|indexed|available) )?"
+    r"(?:documents?|context|information|records?)(?: provided)?,\s*(?=\S)",
+    re.IGNORECASE,
+)
+
+
+def _without_opener(answer: str) -> str:
+    """Drop "Based on the provided documents,": the source is shown under the answer."""
+    bare = _OPENER.sub("", answer, count=1)
+    return bare if bare == answer else bare[0].upper() + bare[1:]
+
+
 def _without_working(answer: str) -> str:
     labels = list(_ANSWER_LABEL.finditer(answer))
     if not labels or not _SHOWS_WORKING.search(answer[: labels[-1].start()]):
@@ -834,7 +847,7 @@ class Agent:
             max_tokens=max_tokens,
             temperature=temperature,
         )
-        answer = _name_the_owner(_without_working(answer), prompt_question)
+        answer = _name_the_owner(_without_opener(_without_working(answer)), prompt_question)
         answered = not _NO_ANSWER.search(answer.lower())
         memory_hit = _memory_fact_answer(prompt_question, facts)
         if not answered:

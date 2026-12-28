@@ -2,7 +2,7 @@ from datetime import date
 
 from cogdex.config import Settings
 from cogdex.db.connection import Database
-from cogdex.expiry import Expiry, expiry_date, find_expiries
+from cogdex.expiry import Expiry, _display_name, expiry_date, find_expiries
 from cogdex.notify.ticker import expiry_message, notification_script, notify_expiries
 
 # Wording as it comes out of typical documents' text layer or OCR.
@@ -206,3 +206,9 @@ def test_expiry_listing_keeps_to_the_window_asked_for() -> None:
     reply, files = answer("Which documents expire in the next 12 months?", documents, date(2026, 11, 3))
     assert files == ["Maya_Passport.pdf", "Home_Insurance.pdf"]
     assert "Sam" not in reply
+
+
+def test_a_scan_number_is_left_out_of_the_name() -> None:
+    assert _display_name("/docs/106_Drivers_Licence_Leo.pdf") == "Drivers Licence Leo"
+    assert _display_name("/docs/2025_Tax_Return.pdf") == "2025 Tax Return"
+    assert _display_name("/docs/4471.pdf") == "4471"

@@ -1,6 +1,6 @@
-import logo from "../assets/cogdex-mark.png";
+import logo from "../assets/cogdex-mark-small.svg";
 
-/** Glass C-d mark on a transparent background. Below ~32px use cogdex-mark-small.svg instead. */
+/** Has its own dark tile, so it reads on light and dark. The glass mark disappears on light. */
 export function BrandMark({ className = "h-8 w-8" }: { className?: string }) {
   return (
     <img
