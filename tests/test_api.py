@@ -157,7 +157,10 @@ def test_failed_ask_is_not_saved(client, monkeypatch) -> None:
     monkeypatch.setattr(api_module.Agent, "ask", boom)
     monkeypatch.setattr(api_module, "engine_installed", lambda *_a, **_k: True)
     client.post("/ask", json={"question": "insurance id", "save": True}, headers=AUTH)
-    assert client.get("/chat", headers=AUTH).json()["messages"] == []
+    chat = client.get("/chat", headers=AUTH).json()
+    assert chat["messages"] == []
+    # Still blank, so "New chat" does not leave an empty one behind.
+    assert client.post("/chats", headers=AUTH).json()["chat_id"] == chat["chat_id"]
 
 
 def test_clear_chat(client, monkeypatch) -> None:
@@ -624,3 +627,29 @@ def test_adding_damaged_files_says_so_and_keeps_the_good_ones(client, tmp_path) 
     assert added.json()["skipped"] == ["a_broken.jpg", "b_broken.pdf"]
     documents = client.get("/documents", headers=AUTH).json()["documents"]
     assert [d["name"] for d in documents] == ["c_note.txt"]
+
+
+def test_a_reply_is_saved_in_the_chat_it_was_asked_in(client, monkeypatch) -> None:
+    """Someone opens a new chat, or deletes this one, while the answer is written."""
+    meanwhile = {"do": lambda: None}
+
+    def slow(self, question, **kwargs):
+        meanwhile["do"]()
+        return _answer_with_citation(self, question, **kwargs)
+
+    monkeypatch.setattr(api_module.Agent, "ask", slow)
+    meanwhile["do"] = lambda: client.post("/chats", headers=AUTH)
+    body = {"question": "insurance id", "save": True}
+    # "New chat" is pressed while the first question of all is still being answered.
+    first = client.post("/ask", json=body, headers=AUTH).json()["chat_id"]
+    now_open = client.get("/chat", headers=AUTH).json()
+    assert now_open["chat_id"] != first
+    assert now_open["messages"] == []
+    saved = client.post(f"/chats/{first}/activate", headers=AUTH).json()["messages"]
+    assert [m["content"] for m in saved if m["role"] == "user"] == ["insurance id"]
+
+    meanwhile["do"] = lambda: client.delete(f"/chats/{first}", headers=AUTH)
+    assert client.post("/ask", json=body, headers=AUTH).status_code == 200
+    assert client.get("/chat", headers=AUTH).json()["messages"] == []
+    listed = client.get("/chats", headers=AUTH).json()["chats"]
+    assert first not in [row["id"] for row in listed]

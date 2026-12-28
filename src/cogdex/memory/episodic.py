@@ -54,7 +54,7 @@ class EpisodicMemory:
             SELECT id, subject, predicate, object, confidence, created_at
             FROM facts
             {where}
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             """,
             params,
         ).fetchall()

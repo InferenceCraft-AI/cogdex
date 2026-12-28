@@ -64,6 +64,16 @@ export function ChatView({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, openSnippet]);
 
+  // An answer asked for before leaving this chat and coming back. While a
+  // question is running here, send() shows its own.
+  const shownSaved = useRef(saved);
+  useEffect(() => {
+    if (saved === shownSaved.current) return;
+    shownSaved.current = saved;
+    if (!busy) setMessages(saved.map(fromSaved));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
+
   useEffect(() => {
     const handed = takeQuestion();
     if (handed) void send(handed);

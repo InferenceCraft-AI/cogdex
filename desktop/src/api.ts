@@ -159,10 +159,7 @@ export async function claimDueNotices() {
 }
 
 export async function fetchSavedChat() {
-  const data = await apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>(
-    "/chat",
-  );
-  return data.messages;
+  return apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>("/chat");
 }
 
 export async function fetchChats() {

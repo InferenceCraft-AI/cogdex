@@ -212,6 +212,12 @@ def health() -> dict:
 @app.post("/ask", response_model=AskResponse, dependencies=[Depends(verify_token)])
 def ask(request: AskRequest, conn: sqlite3.Connection = Depends(get_conn)) -> AskResponse:
     agent = Agent(conn, settings)
+    log = ChatLog(conn)
+    chat_id = None
+    if request.save:
+        # Settled now: by the time the answer is ready another chat may be open.
+        chat_id = log.begin(request.question)
+        conn.commit()
     try:
         result = agent.ask(
             request.question,
@@ -219,13 +225,19 @@ def ask(request: AskRequest, conn: sqlite3.Connection = Depends(get_conn)) -> As
             temperature=request.temperature,
             history=[m.model_dump() for m in request.history],
         )
-    except OllamaError as exc:
+    except Exception as exc:
+        if chat_id is not None:
+            log.abandon(chat_id)
+            conn.commit()
+        if not isinstance(exc, OllamaError):
+            raise
         raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
 
-    if request.save:
-        ChatLog(conn).append(
-            request.question, result["answer"], result["citations"], result["sources"]
+    if chat_id is not None:
+        log.append(
+            request.question, result["answer"], result["citations"], result["sources"], chat_id
         )
+        conn.commit()
 
     sources = [SourceChunk(**s) for s in result["sources"]]
     return AskResponse(
@@ -233,6 +245,7 @@ def ask(request: AskRequest, conn: sqlite3.Connection = Depends(get_conn)) -> As
         answer=result["answer"],
         citations=result["citations"],
         sources=sources,
+        chat_id=chat_id,
     )
 
 

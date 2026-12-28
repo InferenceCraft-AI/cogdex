@@ -1,3 +1,4 @@
+import pytest
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from cogdex.agent import (
@@ -957,3 +958,49 @@ def test_an_answer_does_not_open_by_talking_about_documents() -> None:
         "Your refund was $5."
     )
     assert _without_opener("Your refund was $5.") == "Your refund was $5."
+
+
+def _fact(subject: str, predicate: str, value: str) -> dict:
+    return {"subject": subject, "predicate": predicate, "object": value}
+
+
+def test_an_old_saved_detail_still_reaches_the_model() -> None:
+    from cogdex.agent import MAX_PROMPT_FACTS, facts_for
+
+    newer = [_fact(f"Person {n}", "library card", f"77{n}") for n in range(60)]
+    facts = [*newer, _fact("Leo", "allergy", "peanuts"), _fact("Home", "wifi password", "maple")]
+    assert facts_for("What is Leo allergic to?", facts)[0]["object"] == "peanuts"
+    assert facts_for("What's our wifi password?", facts)[0]["object"] == "maple"
+    assert len(facts_for("Hello?", facts)) == MAX_PROMPT_FACTS
+    assert facts_for("Hello?", facts)[0] == newer[0], "newest first when nothing matches"
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "wrong"),
+    [
+        ("What is Leo's shoe size?", "Leo's shoe size is 10.5.", True),
+        ("What is Leo's shoe size?", "Sam's shoe size is 10.5.", True),
+        ("What is Sam's shoe size?", "Sam's shoe size is 10.5.", False),
+        ("What is my shoe size?", "Your shoe size is 10.5.", False),
+        ("What is our car insurance policy number?", "It is HA-5521.", False),
+        ("What is Maya's home policy number?", "It is LM-778.", False),
+        ("What is Leo's policy number?", "It is LM-778.", True),
+        ("What is Sam's wife's blood type?", "It is A+.", False),
+    ],
+)
+def test_one_persons_detail_is_not_given_as_anothers(
+    question: str, answer: str, wrong: bool
+) -> None:
+    from cogdex.agent import someone_elses_fact
+
+    facts = [
+        _fact("Leo", "allergy", "peanuts"),
+        _fact("Sam Rivera", "shoe size", "10.5"),
+        _fact("Sam Rivera", "car insurance policy number", "HA-5521"),
+        _fact("Car", "tire size", "225/45R17"),
+        _fact("Sam Rivera and Maya Rivera", "home insurance policy number", "LM-778"),
+        _fact("Maya Rivera", "blood type", "A+"),
+    ]
+    assert someone_elses_fact(question, answer, facts, []) is wrong
+    # A document that holds the value is judged by the document checks instead.
+    assert not someone_elses_fact(question, answer, facts, [{"content": answer}])

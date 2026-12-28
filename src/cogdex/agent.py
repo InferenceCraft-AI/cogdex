@@ -464,6 +464,75 @@ def _name_the_owner(answer: str, question: str) -> str:
     return _THE_USERS.sub(f"{names.pop()}'s", answer) if len(names) == 1 else answer
 
 
+# Saved details sent with a question. About 15 tokens each, so a small part of the
+# model's 8K window; ten was fewer than one family's passports hold.
+MAX_PROMPT_FACTS = 40
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 2}
+
+
+def _alike(word: str, words: set[str]) -> bool:
+    """The same word, or another form of it: "allergy" and "allergic"."""
+    return word in words or (len(word) > 4 and any(w[:5] == word[:5] for w in words))
+
+
+def facts_for(question: str, facts: list[dict]) -> list[dict]:
+    """The saved details to show the model: ones the question is about first.
+
+    ``facts`` come newest first, which decides between equally relevant ones.
+    """
+    asked = _words(question)
+
+    def relevance(fact: dict) -> int:
+        about = sum(_alike(w, asked) for w in _words(str(fact.get("predicate") or "")))
+        named = any(_alike(w, asked) for w in _words(str(fact.get("subject") or "")))
+        return about + 2 * named
+
+    return sorted(facts, key=relevance, reverse=True)[:MAX_PROMPT_FACTS]
+
+
+def _holds(text: str, value: str) -> bool:
+    return bool(re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text, re.IGNORECASE))
+
+
+def _given_names(subject: str) -> set[str]:
+    """First word of each name: {"sam", "maya"} for "Sam Rivera and Maya Rivera"."""
+    firsts = (
+        re.sub(r"^(?:the|our|my)\s+", "", part.strip())
+        for part in re.split(r"\band\b|&|,", subject.casefold())
+    )
+    return {found[0] for part in firsts if (found := re.findall(r"[^\W\d_]+", part))}
+
+
+def someone_elses_fact(
+    question: str, answer: str, facts: list[dict], chunks: list[dict]
+) -> bool:
+    """True when "Leo's shoe size" was answered with the one saved for Sam.
+
+    Only for a value no document holds; answers from documents have their own checks.
+    """
+    if is_relation_question(question):
+        return False
+    asked = set(re.findall(r"[^\W\d_]+", question.casefold()))
+    named = {n for fact in facts for n in _given_names(str(fact.get("subject") or ""))} & asked
+    documents = " ".join(chunk["content"] for chunk in chunks)
+    wrong = False
+    for fact in facts:
+        value = str(fact.get("object") or "").strip()
+        if len(value) < 2 or _holds(question, value) or not _holds(answer, value):
+            continue
+        if _holds(documents, value):
+            continue
+        # "car" in "our car insurance number" is the kind of number, not its owner.
+        others = named - _words(str(fact.get("predicate") or ""))
+        if not others or others & _given_names(str(fact.get("subject") or "")):
+            return False
+        wrong = True
+    return wrong
+
+
 def from_memory(answer: str, facts: list[dict], chunks: list[dict], question: str = "") -> bool:
     """True when the answer repeats a saved fact that no retrieved document holds.
 
@@ -474,11 +543,10 @@ def from_memory(answer: str, facts: list[dict], chunks: list[dict], question: st
     for fact in facts:
         value = str(fact.get("object") or "").strip()
         # "green" in "Ingrid's green card" came from the question, not from a memory.
-        if not value or re.search(rf"(?<!\w){re.escape(value)}(?!\w)", question, re.IGNORECASE):
+        # A single letter, like "M" for sex, turns up in "I'm".
+        if len(value) < 2 or _holds(question, value):
             continue
-        if re.search(rf"(?<!\w){re.escape(value)}(?!\w)", answer, re.IGNORECASE) and (
-            value.lower() not in documents
-        ):
+        if _holds(answer, value) and value.lower() not in documents:
             return True
     return False
 
@@ -613,11 +681,8 @@ class Agent:
         if chunks is None:
             chunks = self.semantic.search(_with_prior_question(question, history))
         facts = self.episodic.recall()
-
-        # Each block is fenced and tagged with its file at both ends. A bare header
-        # is not enough: several passports produce near-identical blocks, and the
-        # model drifts onto a neighbour's filename when citing.
-        facts_block = self.episodic.format_for_prompt(facts[:10])
+        shown = facts_for(_with_prior_question(question, history), facts)
+        facts_block = self.episodic.format_for_prompt(shown)
 
         # The model has no clock; without this it cannot compute ages or expiry.
         # Local wall-clock date, not UTC: "how old am I" means today where the user is.
@@ -837,6 +902,7 @@ class Agent:
         elif asks_tax_result:
             asked = f"{asked} State the tax refund amount, or the amount owed if there is no refund."
         user_block, chunks, facts = self.build_prompt(asked, history=turns, chunks=chunks)
+        shown_facts = facts_for(_with_prior_question(asked, turns), facts)
         # Prior "I couldn't find that" / "I don't know who…" turns make the model
         # echo not-found even when Memory has the answer. Drop those for generation.
         model_history = _history_without_failed_lookups(turns)
@@ -873,7 +939,10 @@ class Agent:
             # "Arjun Dominic's number" is not an answer to "Dominic's number".
             answer, citations, note = NOT_FOUND_REPLY, [], None
             answered = False
-        elif from_memory(answer, facts[:10], chunks, prompt_question):
+        elif someone_elses_fact(prompt_question, answer, shown_facts, chunks):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+            answered = False
+        elif from_memory(answer, shown_facts, chunks, prompt_question):
             citations = [MEMORY_CITATION]
         else:
             citations = cite(answer, chunks, prompt_question)
@@ -938,7 +1007,7 @@ class Agent:
             "answer": answer,
             "citations": citations,
             "sources": chunks,
-            "facts_used": facts[:10],
+            "facts_used": shown_facts,
         }
 
     def _remembered_identifier(self, question: str) -> dict | None:

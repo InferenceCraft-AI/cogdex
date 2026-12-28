@@ -96,6 +96,9 @@ class AskResponse(BaseModel):
         description="File names whose text supports the answer, derived from the answer itself",
     )
     sources: list[SourceChunk]
+    chat_id: int | None = Field(
+        default=None, description="Saved chat this belongs to, when asked with save"
+    )
 
 
 class IngestRequest(BaseModel):

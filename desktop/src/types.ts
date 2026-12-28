@@ -20,6 +20,7 @@ export type AskResponse = {
   answer: string;
   citations: string[];
   sources: SourceChunk[];
+  chat_id?: number | null;
 };
 
 export type SavedMessage = {

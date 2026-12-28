@@ -5,11 +5,11 @@ from cogdex.memory.chat_log import ChatLog
 def test_new_chat_keeps_the_previous_thread(tmp_path) -> None:
     with Database(tmp_path / "c.db") as conn:
         log = ChatLog(conn)
-        log.append("passport number", "C90215573", [], [])
+        log.append("passport number", "C90215573", [], [], log.create())
         first = log.active_id()
         second = log.start_new()
         assert first != second
-        log.append("visa expiry", "2028-10-14", [], [])
+        log.append("visa expiry", "2028-10-14", [], [], log.active_id())
 
         titles = [c["title"] for c in log.summaries()]
         assert "passport number" in titles
@@ -58,7 +58,8 @@ def test_legacy_messages_join_one_thread(tmp_path) -> None:
 
 def test_migrate_is_idempotent(tmp_path) -> None:
     with Database(tmp_path / "c.db") as conn:
-        ChatLog(conn).append("hi", "hello", [], [])
+        log = ChatLog(conn)
+        log.append("hi", "hello", [], [], log.create())
         migrate_chat_threads(conn)
         migrate_chat_threads(conn)
         assert len(ChatLog(conn).summaries()) == 1

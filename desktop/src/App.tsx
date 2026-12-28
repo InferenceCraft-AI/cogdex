@@ -70,13 +70,16 @@ export default function App() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [library, setLibrary] = useState<Library>(EMPTY);
   const [adding, setAdding] = useState(false);
+  // The chat on screen. An answer can arrive after another one was opened.
+  const openChat = useRef<number | null>(null);
   const handedQuestion = useRef<string | null>(null);
   const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
 
   const restoreChat = useCallback(async () => {
     try {
-      const [messages, listed] = await Promise.all([fetchSavedChat(), fetchChats()]);
-      setSavedChat(messages);
+      const [open, listed] = await Promise.all([fetchSavedChat(), fetchChats()]);
+      openChat.current = open.chat_id;
+      setSavedChat(open.messages);
       setChats(listed.chats);
       setChatKey((k) => k + 1);
     } catch {
@@ -281,6 +284,7 @@ export default function App() {
   const onNewChat = useCallback(async () => {
     try {
       const created = await startNewChat();
+      openChat.current = created.chat_id;
       setSavedChat(created.messages);
       setChatKey((k) => k + 1);
       setView("chat");
@@ -306,6 +310,7 @@ export default function App() {
   async function onOpenChat(id: number) {
     try {
       const opened = await activateChat(id);
+      openChat.current = opened.chat_id;
       setSavedChat(opened.messages);
       setChatKey((k) => k + 1);
       setView("chat");
@@ -339,6 +344,11 @@ export default function App() {
   }
 
   function onExchange(question: string, result: AskResponse) {
+    void refreshChats();
+    // The first question of all creates its chat.
+    openChat.current ??= result.chat_id ?? null;
+    // Asked in a chat that is no longer open: it is saved there.
+    if (result.chat_id != null && result.chat_id !== openChat.current) return;
     setSavedChat((prev) => [
       ...prev,
       { role: "user", content: question, citations: [], sources: [] },
@@ -349,7 +359,6 @@ export default function App() {
         sources: result.sources,
       },
     ]);
-    void refreshChats();
   }
 
   async function onAsk(question: string) {
