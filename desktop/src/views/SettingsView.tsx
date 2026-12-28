@@ -17,6 +17,7 @@ import { openTerms } from "../components/TermsGate";
 import { openOnMac } from "../files";
 import { plural, shortenHome } from "../labels";
 import { SUPPORT_EMAIL } from "../support";
+import { savedTheme, setTheme, type ThemeChoice } from "../theme";
 import type { SetupStatus } from "../types";
 import { CARD, PAGE, PRIMARY, SECONDARY } from "../ui";
 
@@ -134,6 +135,9 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
           >
             Change…
           </button>
+        </Row>
+        <Row title="Appearance" detail="How Cogdex looks on this Mac.">
+          <AppearancePicker />
         </Row>
         <Row title="Updates" detail="Cogdex only checks when you ask it to.">
           <button type="button" disabled={!!busy} onClick={() => void checkUpdates()} className={SECONDARY}>
@@ -259,6 +263,42 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
         </button>
       </p>
       <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
+    </div>
+  );
+}
+
+const APPEARANCES: [ThemeChoice, string][] = [
+  ["system", "Match my Mac"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+];
+
+function AppearancePicker() {
+  const [choice, setChoice] = useState(savedTheme);
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Appearance"
+      className="flex gap-1 rounded-xl bg-surface-container-high p-1"
+    >
+      {APPEARANCES.map(([value, label]) => (
+        <label
+          key={value}
+          className="cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium text-on-surface-variant transition hover:text-on-surface has-checked:bg-primary-soft has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:outline-primary"
+        >
+          <input
+            type="radio"
+            name="appearance"
+            className="sr-only"
+            checked={choice === value}
+            onChange={() => {
+              setChoice(value);
+              setTheme(value);
+            }}
+          />
+          {label}
+        </label>
+      ))}
     </div>
   );
 }

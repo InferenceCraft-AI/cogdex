@@ -4,6 +4,9 @@ import App from "./App";
 import { TermsGate } from "./components/TermsGate";
 import "material-symbols/outlined.css";
 import "./index.css";
+import { startTheme } from "./theme";
+
+startTheme();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
