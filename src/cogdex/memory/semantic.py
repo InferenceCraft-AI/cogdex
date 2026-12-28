@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import re
 import sqlite3
@@ -11,7 +12,10 @@ from sqlite_vec import serialize_float32
 
 from cogdex import taxform
 from cogdex.config import Settings, get_settings
+from cogdex.inference.ollama import OllamaError
 from cogdex.mrz import prepend_summary
+
+logger = logging.getLogger(__name__)
 
 # iPhone photos are HEIC. macOS `sips` converts them before OCR.
 HEIC_SUFFIXES = {".heic", ".heif"}
@@ -445,6 +449,15 @@ class NoReadableText(ValueError):
     """The document opened but holds no text, not even by OCR."""
 
 
+class EngineRejectedText(ValueError):
+    """The engine is running, but fails on this document's text every time."""
+
+
+# Pieces of a document sent for embedding at once. All of a long lease in a single
+# request could outlast the time limit, and would then fail on every attempt.
+EMBED_BATCH = 16
+
+
 class SemanticMemory:
     """Chunk, embed, and search documents via sqlite-vec."""
 
@@ -482,12 +495,30 @@ class SemanticMemory:
 
     def _embed_documents(self, texts: list[str], *, title: str | None = None) -> list[list[float]]:
         model = self.settings.embedding_model
-        return self.embed(
-            [
-                format_for_embedding(text, model, role="document", title=title)
-                for text in texts
-            ]
-        )
+        prompts = [
+            format_for_embedding(text, model, role="document", title=title) for text in texts
+        ]
+        embeddings: list[list[float]] = []
+        for start in range(0, len(prompts), EMBED_BATCH):
+            embeddings += self._embed_or_reject(prompts[start : start + EMBED_BATCH])
+        return embeddings
+
+    def _embed_or_reject(self, prompts: list[str]) -> list[list[float]]:
+        """Embed, telling "the engine is down" from "it cannot take this text".
+
+        The first is worth waiting for (OllamaError). Waiting on the second would
+        hold up every document behind it for good (EngineRejectedText).
+        """
+        try:
+            return self.embed(prompts)
+        except OllamaError as exc:
+            logger.info("Embedding failed; checking the engine: %s", exc)
+        # Raises OllamaError itself when the engine is the problem.
+        self.embed(["Is the engine running?"])
+        try:
+            return self.embed(prompts)
+        except OllamaError as exc:
+            raise EngineRejectedText("The assistant can’t process the text in this file.") from exc
 
     def _embed_query(self, query: str) -> list[float]:
         model = self.settings.embedding_model
@@ -804,8 +835,11 @@ class SemanticMemory:
         self.conn.execute("DELETE FROM reviews")
         return removed
 
-    def ingest_path(self, path: Path) -> int:
-        """Ingest a file, or every supported file under a directory."""
+    def ingest_path(self, path: Path, skipped: list[Path] | None = None) -> int:
+        """Ingest a file, or every supported file under a directory.
+
+        In a directory, a file that cannot be read is added to ``skipped``.
+        """
         if path.is_file():
             return self.ingest_file(path)
         if not path.is_dir():
@@ -817,9 +851,12 @@ class SemanticMemory:
                 continue
             try:
                 total += self.ingest_file(file)
-            except ValueError:
-                # No extractable text; skip rather than abort the whole directory.
-                continue
+            except (OllamaError, sqlite3.Error):
+                raise
+            except Exception as exc:  # noqa: BLE001 — one bad file must not stop the rest
+                logger.info("Skipped %s: %s", file.name, type(exc).__name__)
+                if skipped is not None:
+                    skipped.append(file)
         return total
 
     def search(self, query: str, k: int | None = None) -> list[dict]:

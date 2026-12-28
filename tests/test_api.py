@@ -607,3 +607,20 @@ def test_skipped_files_are_listed_with_the_reason(client) -> None:
     files = client.get("/sync/skipped", headers=AUTH).json()["files"]
     assert [(f["name"], f["reason"]) for f in files] == [("Tax.pdf", "it needs a password")]
     assert client.get("/sync/events", headers=AUTH).json()["skipped"] == 1
+
+
+def test_adding_damaged_files_says_so_and_keeps_the_good_ones(client, tmp_path) -> None:
+    folder = tmp_path / "scans"
+    folder.mkdir()
+    (folder / "a_broken.jpg").write_bytes(b"not a photo")
+    (folder / "b_broken.pdf").write_bytes(b"not a pdf")
+    (folder / "c_note.txt").write_text("vaccination record")
+
+    alone = client.post("/ingest", json={"path": str(folder / "a_broken.jpg")}, headers=AUTH)
+    assert alone.status_code == 422
+    assert "damaged" in alone.json()["detail"]
+
+    added = client.post("/ingest", json={"path": str(folder)}, headers=AUTH)
+    assert added.json()["skipped"] == ["a_broken.jpg", "b_broken.pdf"]
+    documents = client.get("/documents", headers=AUTH).json()["documents"]
+    assert [d["name"] for d in documents] == ["c_note.txt"]

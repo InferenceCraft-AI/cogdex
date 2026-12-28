@@ -255,7 +255,12 @@ export async function fetchFacts() {
 }
 
 export async function ingestPath(path: string) {
-  return apiWithTokenRetry<{ path: string; chunks_indexed: number; reviews: Review[] }>(
+  return apiWithTokenRetry<{
+    path: string;
+    chunks_indexed: number;
+    reviews: Review[];
+    skipped?: string[];
+  }>(
     "/ingest",
     {
       method: "POST",

@@ -371,7 +371,8 @@ export default function App() {
     try {
       for (const path of paths) {
         try {
-          await ingestPath(path);
+          const { skipped = [] } = await ingestPath(path);
+          failed.push(...skipped.map(docTitle));
         } catch (error) {
           failed.push(docTitle(path.split("/").pop() || path));
           reason = error instanceof Error ? error.message : "";
@@ -380,9 +381,10 @@ export default function App() {
       await refreshStatus();
       const added = paths.length - failed.length;
       const done = kind === "folder" ? "Folder added" : `Added ${plural(added, "document")}`;
+      const unread = failed.length > 3 ? plural(failed.length, "file") : failed.join(", ");
       if (!failed.length) showToast(done);
-      else if (paths.length === 1) showToast(`Couldn’t add ${failed[0]}. ${reason}`.trim(), "bad");
-      else showToast(`${done}. Couldn’t read ${failed.join(", ")}`, "bad");
+      else if (paths.length === 1 && reason) showToast(`Couldn’t add ${failed[0]}. ${reason}`, "bad");
+      else showToast(`${done}. Couldn’t read ${unread}`, "bad");
       const pending = await fetchReviews();
       if (pending.some((review) => paths.some((path) => review.path.startsWith(path)))) {
         setReviews(pending);

@@ -85,6 +85,7 @@ from cogdex.sync.worker import (
     current_sync_dir,
     latest_event_id,
     recent_events,
+    skip_reason,
     skipped_files,
     sync_dir_missing,
     sync_paused,
@@ -348,18 +349,26 @@ def ingest(
 ) -> IngestResponse:
     path = Path(request.path).expanduser()
     semantic = SemanticMemory(conn, settings)
+    skipped: list[Path] = []
     try:
-        count = semantic.ingest_path(path)
+        count = semantic.ingest_path(path, skipped)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except OllamaError as exc:
         raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+    except sqlite3.Error:
+        raise
+    except Exception as exc:
+        logger.info("Could not read an added file: %s", type(exc).__name__)
+        reason = skip_reason(path, exc)
+        raise HTTPException(
+            status_code=422, detail=f"{reason[0].upper()}{reason[1:]}."
+        ) from exc
 
     return IngestResponse(
         path=str(path),
         chunks_indexed=count,
+        skipped=[file.name for file in skipped],
         reviews=[_review_model(item) for item in pending_under(conn, path)],
     )
 

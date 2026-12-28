@@ -132,6 +132,7 @@ class IngestResponse(BaseModel):
     path: str
     chunks_indexed: int
     reviews: list[ReviewModel] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)  # names of files that could not be read
 
 
 class RememberRequest(BaseModel):

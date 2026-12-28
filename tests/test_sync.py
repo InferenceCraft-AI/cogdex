@@ -569,3 +569,94 @@ def test_the_watcher_picks_up_again_when_the_folder_returns(settings, embedded) 
         assert _wait_for(lambda: _indexed(settings) == {"before.txt", "after.txt"})
     finally:
         watcher.stop()
+
+
+@pytest.fixture
+def picky_engine(monkeypatch) -> dict:
+    """An engine that fails on some text, or on everything while it is down."""
+    engine = {"down": False, "calls": [], "hiccups": 0}
+
+    def embed(_self, texts):
+        engine["calls"].append(len(texts))
+        if engine["down"]:
+            raise OllamaError("Cannot reach Ollama")
+        if any("poison" in text for text in texts):
+            raise OllamaError("Ollama error (500): unsupported value: NaN")
+        if engine["hiccups"]:
+            engine["hiccups"] -= 1
+            raise OllamaError("Ollama request failed: disconnected")
+        return [[0.1] * DIM for _ in texts]
+
+    monkeypatch.setattr(SemanticMemory, "embed", embed)
+    return engine
+
+
+@pytest.mark.parametrize("whole_folder", [True, False])
+def test_one_file_the_engine_rejects_does_not_hold_up_the_rest(
+    settings, picky_engine, no_settling, whole_folder: bool
+) -> None:
+    gone = settings.sync_dir / "Deleted.txt"
+    gone.write_text("old card")
+    with _db(settings) as conn:
+        SemanticMemory(conn, settings).ingest_file(gone)
+        gone.unlink()
+        for name, text in (("A_bad.txt", "poison"), ("B_good.txt", "fine")):
+            (settings.sync_dir / name).write_text(text)
+        names = [""] if whole_folder else ["A_bad.txt", "Deleted.txt", "B_good.txt"]
+        for name in names:
+            enqueue(conn, settings.sync_dir / name)
+        while process_pending_jobs(conn, settings):
+            pass
+        assert _skips(conn) == {"A_bad.txt": "the assistant can't process its text"}
+        assert not conn.execute(
+            "SELECT 1 FROM sync_jobs WHERE status IN ('pending', 'processing')"
+        ).fetchone()
+    assert _indexed(settings) == {"B_good.txt"}, "the next file is read and the deletion happens"
+
+
+def test_a_rejected_edit_keeps_the_earlier_reading(settings, picky_engine, no_settling) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("blood type A")
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+        note.write_text("poison")
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+        assert conn.execute("SELECT content FROM chunks").fetchone()[0] == "blood type A"
+
+
+def test_an_engine_that_is_down_never_blames_the_file(settings, picky_engine) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("fine")
+    picky_engine["down"] = True
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        for _ in range(6):
+            with pytest.raises(OllamaError):
+                process_pending_jobs(conn, settings)
+        assert _skips(conn) == {}
+        picky_engine["down"] = False
+        process_pending_jobs(conn, settings)
+    assert _indexed(settings) == {"note.txt"}
+
+
+def test_a_brief_engine_hiccup_is_retried(settings, picky_engine) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("fine")
+    picky_engine["hiccups"] = 1
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+        assert _skips(conn) == {}
+    assert _indexed(settings) == {"note.txt"}
+
+
+def test_a_long_document_is_sent_in_parts(settings, picky_engine) -> None:
+    book = settings.sync_dir / "book.txt"
+    book.write_text("\n\n".join(f"Clause {n}. " + "The tenant agrees. " * 40 for n in range(120)))
+    with _db(settings) as conn:
+        SemanticMemory(conn, settings).ingest_file(book)
+        chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    assert sum(picky_engine["calls"]) == chunks > 50
+    assert max(picky_engine["calls"]) <= 16

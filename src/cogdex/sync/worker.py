@@ -15,6 +15,7 @@ from cogdex.inference.ollama import OllamaError
 from cogdex.memory.episodic import EpisodicMemory
 from cogdex.memory.semantic import (
     EXCLUDED_DIR_NAMES,
+    EngineRejectedText,
     NoReadableText,
     PasswordRequired,
     SemanticMemory,
@@ -207,7 +208,7 @@ def _wait_until_settled(path: Path) -> bool:
     return waited
 
 
-def _skip_reason(path: Path, exc: Exception | None = None) -> str:
+def skip_reason(path: Path, exc: Exception | None = None) -> str:
     """Why a file was not read, to follow "Couldn't read Tax.pdf: "."""
     if exc is None:
         return f"Cogdex can't open {path.suffix.lower()} files yet"
@@ -215,6 +216,8 @@ def _skip_reason(path: Path, exc: Exception | None = None) -> str:
         return "it needs a password"
     if isinstance(exc, NoReadableText):
         return "no readable text was found"
+    if isinstance(exc, EngineRejectedText):
+        return "the assistant can't process its text"
     if isinstance(exc, PermissionError):
         return "macOS did not allow access"
     return "it may be damaged"
@@ -339,7 +342,7 @@ def reconcile(
         if missing_root:
             return 0
     for path in sorted(p for p in files if _is_unreadable_document(p)):
-        _record_skip(conn, path, _skip_reason(path))
+        _record_skip(conn, path, skip_reason(path))
     _forget_missing_skips(conn)
     _stop_if_paused(conn)
     conn.commit()
@@ -357,7 +360,7 @@ def reconcile(
         except Exception as exc:  # noqa: BLE001 — one unreadable file must not stop the folder
             logger.info("Skipped %s: %s", path.name, exc)
             conn.rollback()
-            _record_skip(conn, path, _skip_reason(path, exc))
+            _record_skip(conn, path, skip_reason(path, exc))
         _stop_if_paused(conn)
         conn.commit()
         changed += 1
@@ -453,7 +456,7 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
                 if _should_index(path):
                     _ingest(conn, semantic, path)
                 elif _is_unreadable_document(path):
-                    _record_skip(conn, path, _skip_reason(path))
+                    _record_skip(conn, path, skip_reason(path))
             elif (path == root or root in path.parents) and not root.is_dir():
                 _note_sync_dir(conn, missing=True)
             elif _is_gone(path):
@@ -488,7 +491,7 @@ def process_pending_jobs(conn: sqlite3.Connection, settings: Settings, batch_siz
             if sync_paused(conn):
                 return processed
             if os.path.isfile(path):
-                _record_skip(conn, path, _skip_reason(path, exc))
+                _record_skip(conn, path, skip_reason(path, exc))
             conn.execute(
                 """
                 UPDATE sync_jobs
