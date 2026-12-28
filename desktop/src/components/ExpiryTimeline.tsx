@@ -1,21 +1,7 @@
 import { openOnMac } from "../files";
-import { niceDate } from "../labels";
+import { niceDate, timeLeft } from "../labels";
 import type { ExpiryAlert } from "../types";
 import { CARD } from "../ui";
-
-/** Same steps as _time_left in expiry.py, so an answer and this screen agree. */
-function relative(days: number) {
-  if (days === 0) return "Expires today";
-  const abs = Math.abs(days);
-  const months = Math.round(abs / 30.44);
-  const span =
-    abs < 45
-      ? `${abs} day${abs === 1 ? "" : "s"}`
-      : months < 24
-        ? `${months} months`
-        : `${Math.floor(months / 12)} years`;
-  return days < 0 ? `Expired ${span} ago` : `In ${span}`;
-}
 
 const PILL: Record<ExpiryAlert["status"], string> = {
   expired: "bg-error-container text-on-error-container",
@@ -43,7 +29,7 @@ export function ExpiryRow({ alert }: { alert: ExpiryAlert }) {
           {alert.note && <span className="mt-0.5 block text-xs text-warn">{alert.note}</span>}
         </span>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${PILL[alert.status]}`}>
-          {relative(alert.days_left)}
+          {timeLeft(alert.days_left)}
         </span>
       </button>
     </li>

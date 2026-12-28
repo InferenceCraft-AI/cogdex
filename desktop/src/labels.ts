@@ -61,3 +61,17 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 export function shortenHome(path: string): string {
   return path.replace(/^\/Users\/[^/]+/, "~");
 }
+
+/** Same steps as _time_left in expiry.py, so an answer and this screen agree. */
+export function timeLeft(days: number): string {
+  if (days === 0) return "Expires today";
+  const abs = Math.abs(days);
+  const months = Math.round(abs / 30.44);
+  const span =
+    abs < 45
+      ? `${abs} day${abs === 1 ? "" : "s"}`
+      : months < 24
+        ? `${months} months`
+        : `${Math.floor(months / 12)} years`;
+  return days < 0 ? `Expired ${span} ago` : `In ${span}`;
+}

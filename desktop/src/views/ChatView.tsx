@@ -120,8 +120,8 @@ export function ChatView({
   }
 
   return (
-    <div className="relative flex h-screen flex-col overflow-hidden">
-      <div className="flex flex-1 flex-col items-center overflow-y-auto px-6 pb-36 pt-10">
+    <div className="relative flex h-[calc(100vh-3.25rem)] flex-col overflow-hidden">
+      <div className="flex flex-1 flex-col items-center overflow-y-auto px-6 pb-36 pt-4">
         <div className="flex w-full max-w-content flex-col gap-10">
           {!messages.length && (
             <div className="pt-[14vh] text-center">

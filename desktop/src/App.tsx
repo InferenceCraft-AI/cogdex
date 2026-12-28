@@ -20,6 +20,8 @@ import {
   reloadTokenFromDisk,
   setToken,
 } from "./api";
+import { bellItems, clearSeen } from "./bell";
+import { Bell } from "./components/Bell";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ReportIssue } from "./components/ReportIssue";
@@ -89,7 +91,10 @@ export default function App() {
 
   // Deleting everything must also clear the questions already on screen.
   useEffect(() => {
-    const reload = () => void restoreChat();
+    const reload = () => {
+      clearSeen();
+      void restoreChat();
+    };
     window.addEventListener("cogdex-data-erased", reload);
     return () => window.removeEventListener("cogdex-data-erased", reload);
   }, [restoreChat]);
@@ -442,6 +447,17 @@ export default function App() {
       />
 
       <div className="min-h-screen pl-sidebar">
+        {!bootError && !showWizard && !!status && (
+          <header className="sticky top-0 z-40 flex h-13 items-center justify-end bg-surface px-5">
+            <Bell
+              items={bellItems({ ...library, reviews })}
+              onOpenItem={(kind) => {
+                if (kind === "reviews") setReviewOpen(true);
+                else setView(kind === "expiry" ? "reminders" : "documents");
+              }}
+            />
+          </header>
+        )}
         <main>
           {bootError && (
             <div className="mx-auto max-w-content px-6 py-10">
