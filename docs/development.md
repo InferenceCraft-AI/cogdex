@@ -9,6 +9,9 @@ uv run ruff check src tests --fix
 
 Tests mock Ollama, so they run without the daemon.
 
+GitHub Actions runs `uv run pytest` and the desktop TypeScript tests on every push
+and pull request. See `.github/workflows/tests.yml`.
+
 ## Desktop app
 
 ```bash

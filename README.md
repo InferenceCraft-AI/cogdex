@@ -10,6 +10,8 @@ the AI model runs on your own Mac.
 
 **[Download for Mac](https://cogdex.app/install.html)** · Apple silicon, macOS 12 or later, 8 GB of memory
 
+The same Mac app is on the [GitHub Releases](https://github.com/InferenceCraft-AI/cogdex/releases) page. The install page is the usual place to get it.
+
 Cogdex is in beta and is not yet notarized by Apple, so macOS asks you to allow it once.
 The install page shows how.
 
@@ -28,6 +30,11 @@ The install page shows how.
 *The people and documents shown are fictional.*
 
 Supported files: PDF, Word, RTF, OpenDocument, text, Markdown, and images including HEIC.
+
+If a file cannot be read, Cogdex says so and lists it under **Memory & Index → Files**,
+in **Couldn’t read**. That includes a PDF that needs a password, a damaged file, a
+file with no readable text, and types it cannot open yet, such as Excel. A
+password-locked PDF stays unread until you add an unlocked copy.
 
 ## Privacy
 
@@ -92,6 +99,9 @@ For the browser app, run `uv run cogdex serve` and open the URL it prints.
 - Poor scans can produce garbled text.
 - Only passport-style machine-readable zones are decoded, not ID cards.
 - Answers appear all at once rather than streaming.
+- A PDF that needs a password is not read. Add an unlocked copy instead.
+- Excel, Pages, Numbers, and Keynote files are not read yet.
+- A file with no readable text is listed as not read, rather than indexed empty.
 
 ## License
 

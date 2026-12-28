@@ -182,8 +182,11 @@ uv run cogdex sync
 ```
 
 Watches `~/Documents/Cogdex_Sync`. New or modified files are queued in
-`sync_jobs` and indexed in the background. Failures are recorded per file with
-`status = 'error'` and a message, so one bad file never stalls the queue.
+`sync_jobs` and indexed in the background. A file that cannot be read does not
+stall the queue. Cogdex records why, announces it once, and lists it under
+**Memory & Index → Files** in **Couldn’t read** until the file is fixed or
+removed. That includes a PDF that needs a password, a damaged file, a file with
+no readable text, and types such as Excel that it cannot open yet.
 
 Check the queue at any time:
 

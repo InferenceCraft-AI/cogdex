@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: uv sync
+      - run: uv run pytest -q
+      - run: npm ci
+        working-directory: desktop
+      - run: npx tsc --noEmit
+        working-directory: desktop
+      - run: node --experimental-strip-types --test src/*.test.ts
+        working-directory: desktop
