@@ -199,3 +199,18 @@ def test_the_car_model_is_not_the_policy_number() -> None:
 def test_a_group_number_keeps_every_part() -> None:
     text = "Health Insurance\nMember ID: W481516234\nGRP: 123456-012-00001\nPAYER NUMBER 60054\n"
     assert _values(text)["group number"] == "123456-012-00001"
+
+
+def test_a_cut_short_passport_line_still_gives_every_detail():
+    text = f"{LINE1}\nN1234567<7IND9203181F3106110<<<<"
+    found = extract("/docs/Kevin_Passport.pdf", text)
+    assert {field.predicate for field in found.fields} == {
+        "full name", "passport number", "nationality", "sex", "date of birth", "date of expiry",
+    }
+
+
+def test_the_printed_expiry_is_offered_when_the_coded_one_is_misread():
+    text = f"Date of Expiry 11/06/2031\nNationality INDIAN\n{LINE1}\nN1234567<7IND9203181F3106119<<<<"
+    values = {f.predicate: f.object for f in extract("/docs/Kevin_Passport.pdf", text).fields}
+    assert values["passport number"] == "N1234567"
+    assert values["date of expiry"] == "2031-06-11"

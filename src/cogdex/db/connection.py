@@ -253,6 +253,7 @@ def init_schema(
 
     migrate_chat_threads(conn)
     migrate_fact_sources(conn)
+    migrate_expiry_labels(conn)
 
     # sync_events shipped without this column for one dev build.
     if "facts_removed" not in {row[1] for row in conn.execute("PRAGMA table_info(sync_events)")}:
@@ -283,6 +284,33 @@ def migrate_fact_sources(conn: sqlite3.Connection) -> None:
         """
     )
     conn.commit()
+
+
+def migrate_expiry_labels(conn: sqlite3.Connection) -> None:
+    """Say which document a saved "date of expiry" is from.
+
+    Older versions saved a visa's, a licence's and a passport's under that one label.
+    """
+    labels = {
+        "passport": "passport",
+        "visa": "visa",
+        "licence": "driver's licence",
+        "approval": "approval notice",
+    }
+    # Look before writing: even an update of nothing takes the write lock.
+    unlabelled = conn.execute(
+        """
+        SELECT facts.id, r.kind FROM facts
+        JOIN reviews r ON facts.source_msg_id = 'doc:' || r.path
+        WHERE facts.predicate = 'date of expiry'
+        """
+    ).fetchall()
+    renamed = [
+        (f"{labels[kind]} date of expiry", fact) for fact, kind in unlabelled if kind in labels
+    ]
+    if renamed:
+        conn.executemany("UPDATE facts SET predicate = ? WHERE id = ?", renamed)
+        conn.commit()
 
 
 def migrate_chat_threads(conn: sqlite3.Connection) -> None:

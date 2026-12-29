@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import birthdays, expiry, insurance, office, people, taxform, travel
+from cogdex import birthdays, expiry, iddates, insurance, office, people, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -1048,6 +1048,16 @@ class Agent:
         ):
             # A passport number labeled as a Social Security number is not that number.
             answer, citations, note = NOT_FOUND_REPLY, [], None
+        if answered and answer != NOT_FOUND_REPLY:
+            checked = iddates.check(
+                prompt_question, answer, documents, self.episodic.recall(), citations
+            )
+            if checked:
+                answer, citations, note = checked
+                answered = bool(answer)
+                chunks = self.semantic.chunks_for(
+                    [path for path in documents if Path(path).name in citations]
+                )
         table = self._partly_read_table(prompt_question, citations, chunks) if answered else None
         if table:
             answer, citations, note = SPREADSHEET_REPLY.format(name=table), [table], None

@@ -137,11 +137,19 @@ _POLICY_DETAILS = {"member id", "group number", "policy number", "policy ends"}
 
 
 def _named_for_policy(kind: str, fields: list[ExtractedField]) -> list[ExtractedField]:
-    """"policy number" → "car insurance policy number", for an insurance document.
+    """"policy number" → "car insurance policy number": say which document it is from.
 
     A person has several policies. Saved under the bare label, the car policy's
     number would replace the home policy's, or sit beside the wrong kind.
     """
+    if kind in ("passport", "visa", "licence", "approval"):
+        # Likewise a visa's expiry must not replace, or pass for, the passport's.
+        return [
+            ExtractedField(f"{KIND_LABELS[kind].lower()} {f.predicate.strip()}", f.object)
+            if f.predicate.strip() == "date of expiry"
+            else f
+            for f in fields
+        ]
     if kind != "renters" and kind not in INSURANCE_KINDS:
         return fields
     typed = (f.object.strip() for f in fields if f.predicate.strip() == _INSURANCE_KIND)

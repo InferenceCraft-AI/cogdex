@@ -227,6 +227,12 @@ def extract(path: str, text: str) -> Extraction | None:
     if passport is not None:
         kind = "passport"
         named, fields = _passport_fields(passport)
+        if passport.expiry_date is None:
+            # Its check digit failed. Offer the printed date to be confirmed.
+            printed = expiry_date(text)
+            expires = _field("date of expiry", printed.isoformat() if printed else None)
+            if expires:
+                fields.append(expires)
         if named:
             subject = named
     else:

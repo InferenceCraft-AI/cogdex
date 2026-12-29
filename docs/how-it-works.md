@@ -50,6 +50,14 @@ passports. A field whose check digit fails is dropped rather than guessed, and i
 passport number itself fails nothing is emitted at all. Only TD3 (the two-line, 
 44-character passport layout) is decoded; ID-card layouts TD1 and TD2 are not.
 
+A scan often cuts off some of the `<` filler that ends each line. Such a line is still
+decoded if the passport number and the birth date both pass their check digits.
+
+A visa, an approval notice and a passport each have an expiry date, so the date in an
+answer about a passport, visa or driver's licence is checked against that kind of
+document. If it came from another one, Cogdex gives the right document's date, or says
+it could not find one.
+
 ## Dates
 
 Ask for an age or whether something has expired and you get a real answer:

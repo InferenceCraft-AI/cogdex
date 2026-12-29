@@ -20,6 +20,10 @@ from itertools import pairwise
 
 LINE_LENGTH = 44
 _LINE = re.compile(r"^[A-Z0-9<]{44}$")
+# A scan often loses or adds some of the "<" filler that ends each line. Everything
+# worth reading is in the first 28 characters of the second.
+_NAME_LINE = re.compile(r"^P[A-Z<][A-Z]{3}[A-Z0-9<]{20,45}$")
+_LOOSE_LINE = re.compile(r"^[A-Z0-9<]{28,48}$")
 
 # Two-digit years are ambiguous. A birth year cannot be in the future, and
 # passports are not issued with expiry dates a lifetime away, so the split at 70
@@ -88,13 +92,14 @@ def _split_names(line: str) -> tuple[str, str]:
 
 
 def _candidate_lines(text: str) -> list[tuple[str, str]]:
-    """Consecutive pairs of 44-character MRZ-shaped lines."""
+    """Consecutive pairs of MRZ-shaped lines."""
     lines = [line.replace(" ", "").upper() for line in text.splitlines()]
     lines = [line for line in lines if line]
     return [
         (first, second)
         for first, second in pairwise(lines)
-        if _LINE.match(first) and _LINE.match(second) and first.startswith("P")
+        if (_LINE.match(first) and _LINE.match(second) and first.startswith("P"))
+        or (_NAME_LINE.match(first) and "<<" in first and _LOOSE_LINE.match(second))
     ]
 
 
@@ -112,6 +117,10 @@ def parse(text: str, today: date | None = None) -> Passport | None:
             continue
 
         birth_field, expiry_field = second[13:19], second[21:27]
+        # On a line of the wrong length, a character may be missing from the middle.
+        # The birth date's own check digit shows that nothing has shifted.
+        if len(second) != LINE_LENGTH and not _verified(birth_field, second[19]):
+            continue
         surname, given_names = _split_names(first)
         sex = second[20] if second[20] in {"M", "F"} else None
 
