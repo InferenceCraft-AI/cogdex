@@ -91,6 +91,8 @@ export type Review = {
   created_at: string;
 };
 
+export type DocumentPreviewInfo = { kind: "pages" | "text"; pages: number; text: string };
+
 export type DocumentRow = {
   name: string;
   path: string;

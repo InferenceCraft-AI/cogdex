@@ -17,6 +17,10 @@ contains them, so a small model cannot mislabel it. Nothing is cited when the
 answer isn't in your documents; Cogdex replies "I couldn't find that in your
 indexed documents."
 
+Choosing a source opens the document beside the answer. macOS draws PDFs, photos and
+scans as they look in Preview; other files are shown as text. Only documents already in
+Cogdex can be shown.
+
 ## Passports
 
 OCR reads a passport bio-data page badly, because the Hindi and English labels sit in

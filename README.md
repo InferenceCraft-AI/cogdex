@@ -18,6 +18,7 @@ The install page shows how.
 ## What it does
 
 - **Answers with sources.** Each answer from your documents names the file it came from.
+  Open it beside the answer to check.
 - **Reads scans and photos.** Apple Vision OCR runs on your Mac.
 - **Checks passport numbers.** It decodes the machine-readable zone and verifies the
   check digits instead of trusting raw OCR.

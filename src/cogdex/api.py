@@ -9,9 +9,10 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from cogdex import preview
 from cogdex.agent import Agent
 from cogdex.api_models import (
     AlertsResponse,
@@ -33,6 +34,9 @@ from cogdex.api_models import (
     IngestResponse,
     ModelStatus,
     PrepareResponse,
+    PreviewPageRequest,
+    PreviewRequest,
+    PreviewResponse,
     ProfileResponse,
     ProfileUpdate,
     ReindexRequest,
@@ -499,6 +503,40 @@ def list_documents(conn: sqlite3.Connection = Depends(get_conn)) -> DocumentsRes
         documents=documents,
         total_chunks=sum(doc.chunks for doc in documents),
     )
+
+
+def _indexed_path(conn: sqlite3.Connection, path: str) -> Path:
+    """``path``, if it is a document in Cogdex. Nothing else on this Mac is shown."""
+    if not conn.execute("SELECT 1 FROM documents WHERE path = ?", (path,)).fetchone():
+        raise HTTPException(status_code=404, detail="This document is no longer in Cogdex.")
+    return Path(path)
+
+
+# POST, so that file names stay out of the request log.
+@app.post(
+    "/documents/preview", response_model=PreviewResponse, dependencies=[Depends(verify_token)]
+)
+def preview_document(
+    request: PreviewRequest, conn: sqlite3.Connection = Depends(get_conn)
+) -> PreviewResponse:
+    path = _indexed_path(conn, request.path)
+    try:
+        found = preview.describe(path, SemanticMemory(conn, settings))
+    except preview.PreviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return PreviewResponse(kind=found.kind, pages=found.pages, text=found.text)
+
+
+@app.post("/documents/page", dependencies=[Depends(verify_token)])
+def preview_page(
+    request: PreviewPageRequest, conn: sqlite3.Connection = Depends(get_conn)
+) -> Response:
+    path = _indexed_path(conn, request.path)
+    try:
+        picture = preview.page_jpeg(path, request.page)
+    except preview.PreviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 def _model_present(wanted: str, available: list[str]) -> bool:

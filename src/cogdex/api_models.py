@@ -182,6 +182,20 @@ class DocumentModel(BaseModel):
     indexed_at: str
 
 
+class PreviewRequest(BaseModel):
+    path: str
+
+
+class PreviewPageRequest(PreviewRequest):
+    page: int = 1
+
+
+class PreviewResponse(BaseModel):
+    kind: str
+    pages: int = 0
+    text: str = ""
+
+
 class DocumentsResponse(BaseModel):
     documents: list[DocumentModel]
     total_chunks: int

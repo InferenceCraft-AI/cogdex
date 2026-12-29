@@ -653,3 +653,18 @@ def test_a_reply_is_saved_in_the_chat_it_was_asked_in(client, monkeypatch) -> No
     assert client.get("/chat", headers=AUTH).json()["messages"] == []
     listed = client.get("/chats", headers=AUTH).json()["chats"]
     assert first not in [row["id"] for row in listed]
+
+
+def test_only_documents_in_cogdex_are_shown(client, tmp_path):
+    inside, outside = tmp_path / "Lease.txt", tmp_path / "Private.txt"
+    inside.write_text("Rent is due on the first.")
+    outside.write_text("secret")
+    client.post("/ingest", json={"path": str(inside)}, headers=AUTH)
+    path = client.get("/documents", headers=AUTH).json()["documents"][0]["path"]
+
+    found = client.post("/documents/preview", json={"path": path}, headers=AUTH)
+    assert found.json() == {"kind": "text", "pages": 0, "text": "Rent is due on the first."}
+    for url in ("/documents/preview", "/documents/page"):
+        assert client.post(url, json={"path": str(outside)}, headers=AUTH).status_code == 404
+        assert client.post(url, json={"path": path}).status_code == 401
+    assert client.post("/documents/page", json={"path": path}, headers=AUTH).status_code == 422
