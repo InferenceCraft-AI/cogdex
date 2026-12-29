@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import addresses, admission, birthdays, expiry, grounded, iddates, insurance, office, people, places, taxform, travel
+from cogdex import addresses, admission, amounts, birthdays, expiry, grounded, iddates, insurance, office, people, places, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -1153,6 +1153,9 @@ class Agent:
                 sources.append(travel.summarize(text))
         sources += [c["content"] for c in chunks if not c.get("source_path")]
         if places.is_another_place(question, answer, sources):
+            return None
+        answer = amounts.corrected(question, answer, sources)
+        if answer is None:
             return None
         return grounded.checked(
             answer, sources, question, datetime.now().astimezone().date()

@@ -26,6 +26,9 @@ wrong label, so compare anything important with the document.
 Asked about one place, Cogdex does not give what is printed for another: the cabin's wifi
 password is not the one at home.
 
+An amount is compared with the label printed beside it, so a lease's rent is not given as its
+deposit. If the page gives one other amount for what was asked, that one is used.
+
 I-94 numbers, visa types and the address in an Indian passport are copied from the
 document without the model.
 
