@@ -290,6 +290,26 @@ def run():
                   and backend.count("POST", "/reviews/1/dismiss") == 0)
             page.close()
 
+        def faces():
+            page, backend = open_app()
+            button = page.get_by_role("button", name="Your photo")
+            picker = page.get_by_role("group", name="Choose a face")
+            button.click()
+            check("twelve faces offered", picker.get_by_role("button").count() == 12)
+            check("every face draws", page.evaluate(
+                """Promise.all([...document.querySelectorAll('[aria-label="Choose a face"] img')]
+                   .map(i => i.decode().then(() => i.naturalWidth > 0, () => false)))""").count(False) == 0)
+            key(page, "Escape")
+            check("Esc closes the faces", picker.count() == 0)
+            button.click()
+            picker.get_by_role("button", name="Grey bun").click()
+            page.wait_for_timeout(400)
+            saved = [b for m, path, b in backend.calls if (m, path) == ("PUT", "/profile")]
+            check("face is saved as a photo",
+                  len(saved) == 1 and json.loads(saved[0])["photo"].startswith("data:image/jpeg"))
+            check("face shows on the button", button.locator("img").count() == 1)
+            page.close()
+
         def drag_and_drop():
             page, backend = open_app()
             page.evaluate("__emit('tauri://drag-enter', {paths:['/Users/demo/Desktop/Bill.pdf'], position:{x:1,y:1}})")
@@ -323,7 +343,7 @@ def run():
             page.close()
 
         for scene in (screens, history_and_shortcuts, filters, saved_details, chats_and_asking,
-                      popovers_and_review, drag_and_drop, edge_states):
+                      popovers_and_review, faces, drag_and_drop, edge_states):
             scenario(scene.__name__, scene)
         check(f"no console errors {errors[:3]}", not errors)
         browser.close()
