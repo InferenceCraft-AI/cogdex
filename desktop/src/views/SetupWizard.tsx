@@ -125,7 +125,7 @@ export function SetupWizard({
 
   return (
     <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden p-4">
-      <div className="relative z-10 flex w-full max-w-2xl flex-col gap-10 rounded-2xl border border-outline-variant/20 bg-surface-container/60 p-10 shadow-2xl backdrop-blur-3xl">
+      <div className="relative z-10 flex w-full max-w-2xl flex-col gap-10 rounded-[10px] border border-outline-variant/20 bg-surface-container/60 p-10 shadow-2xl backdrop-blur-3xl">
         <div className="flex flex-col gap-2">
           <BrandMark className="mb-4 h-12 w-12" />
           <h1 className="text-[32px] font-semibold tracking-tight text-on-surface">
@@ -138,7 +138,7 @@ export function SetupWizard({
           {failure && !ready && (
             <p
               role="alert"
-              className="mt-2 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-on-surface"
+              className="mt-2 rounded-lg border border-error/30 bg-error/10 px-4 py-3 text-sm text-on-surface"
             >
               {failure}
             </p>

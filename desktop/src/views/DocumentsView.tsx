@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AddDocuments } from "../components/AddDocuments";
+import { GroupFilter } from "../components/GroupFilter";
 import { Icon } from "../components/Icon";
 import { openOnMac } from "../files";
 import { DOC_GROUPS, addedDate, docGroup, docTitle, plural, shortenHome } from "../labels";
@@ -36,7 +37,15 @@ export function DocumentsView({
 }: Props) {
   const [filter, setFilter] = useState("");
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = DOC_GROUPS.map((group) => ({
+    ...group,
+    count: documents.filter((doc) => docGroup(doc.name).id === group.id).length,
+  })).filter((group) => group.count > 0);
+  const [chosen, setChosen] = useState<string | null>(null);
+  // A group whose last document has gone must not leave the list empty.
+  const selected = groups.length > 1 ? (groups.find((group) => group.id === chosen) ?? null) : null;
   const shown = documents.filter((doc) => {
+    if (selected && docGroup(doc.name).id !== selected.id) return false;
     const text = `${docTitle(doc.name)} ${doc.name} ${docGroup(doc.name).label}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
@@ -45,7 +54,7 @@ export function DocumentsView({
     <div className={PAGE}>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight">Documents</h1>
           {syncDir && !folderNotice && (
             <p className="mt-1 text-sm text-on-surface-variant">
               Anything you put in{" "}
@@ -65,7 +74,7 @@ export function DocumentsView({
 
       {folderNotice}
       {folderMissing && !folderNotice && (
-        <section role="status" className="rounded-2xl bg-warn-soft px-5 py-4 text-sm">
+        <section role="status" className="rounded-[10px] bg-warn-soft px-5 py-4 text-sm">
           <h2 className="font-semibold">Your Cogdex folder is missing or empty</h2>
           <p className="mt-1 text-on-surface-variant">
             Nothing was removed from Cogdex. If you moved the folder, choose its new place in
@@ -79,7 +88,7 @@ export function DocumentsView({
         <button
           type="button"
           onClick={onOpenReviews}
-          className="flex items-center gap-3 rounded-2xl bg-warn-soft px-5 py-4 text-left text-sm"
+          className="flex items-center gap-3 rounded-[10px] border border-outline-variant/70 bg-surface-container-lowest px-4 py-2 text-left text-sm"
         >
           <Icon name="fact_check" className="text-[22px] text-warn" />
           <span className="flex-1 font-semibold">
@@ -113,20 +122,30 @@ export function DocumentsView({
         <label className={`${CARD} flex items-center gap-3 px-4 focus-within:border-primary`}>
           <Icon name="search" className="text-[20px] text-on-surface-variant" />
           <input
+            id="document-search"
             type="search"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             aria-label="Find a document by name"
             placeholder="Find a document by name…"
-            className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-on-surface-variant"
+            className="h-8 w-full bg-transparent text-sm outline-none placeholder:text-on-surface-variant"
           />
         </label>
+      )}
+
+      {groups.length > 1 && (
+        <GroupFilter
+          groups={groups}
+          total={documents.length}
+          selected={selected?.id ?? null}
+          onSelect={setChosen}
+        />
       )}
 
       {!shown.length && (
         <p className={`${CARD} p-8 text-center text-sm text-on-surface-variant`}>
           {documents.length
-            ? `No document is named “${filter.trim()}”.`
+            ? `No document ${selected ? `in ${selected.label} ` : ""}is named “${filter.trim()}”.`
             : "No documents yet. Add a PDF, photo or scan to begin."}
         </p>
       )}
@@ -149,7 +168,7 @@ export function DocumentsView({
                     title={doc.name}
                     aria-expanded={previewing === doc.path}
                     onClick={() => onPreview(doc.path)}
-                    className={`group flex w-full items-center gap-4 px-5 py-3 text-left ${
+                    className={`group flex w-full items-center gap-4 px-5 py-[7px] text-left ${
                       previewing === doc.path ? "bg-primary-soft" : "hover:bg-surface-container-high/60"
                     }`}
                   >

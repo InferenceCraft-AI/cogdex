@@ -41,7 +41,7 @@ export function AddDocuments({ adding, onAdd }: Props) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-xl border border-outline-variant bg-surface-container py-1 text-left shadow-xl"
+          className="absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-lg border border-outline-variant bg-surface-container py-1 text-left shadow-xl"
         >
           {(
             [

@@ -37,6 +37,12 @@ function historyFromMessages(messages: Message[]): ChatTurn[] {
   return turns;
 }
 
+/** Typed and suggested questions differ in apostrophes and capitals. */
+function sameQuestion(a: string, b: string): boolean {
+  const plain = (text: string) => text.trim().toLowerCase().replace(/’/g, "'");
+  return plain(a) === plain(b);
+}
+
 type Props = {
   saved: SavedMessage[];
   /** A question typed on Home, handed over once. */
@@ -141,6 +147,14 @@ export function ChatView({
     }
   }
 
+  const last = messages[messages.length - 1];
+  const followUps =
+    !busy && last?.kind === "agent" && last.result
+      ? suggestions.filter(
+          (text) => !messages.some((m) => m.kind === "user" && sameQuestion(m.text, text)),
+        )
+      : [];
+
   return (
     <div className="relative flex h-[calc(100vh-3.25rem)] overflow-hidden">
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -174,7 +188,7 @@ export function ChatView({
               {messages.map((msg, index) =>
                 msg.kind === "user" ? (
                   <div key={index} className="flex justify-end">
-                    <div className="max-w-[80%] rounded-2xl rounded-br-md bg-primary-soft px-5 py-3">
+                    <div className="max-w-[80%] rounded-[10px] rounded-br-md bg-primary-soft px-5 py-3">
                       <p className="text-base leading-relaxed text-on-surface">{msg.text}</p>
                     </div>
                   </div>
@@ -245,6 +259,20 @@ export function ChatView({
                   </div>
                 ),
               )}
+              {followUps.length > 0 && (
+                <div aria-label="Other questions to ask" role="group" className="flex flex-wrap gap-2 pl-11">
+                  {followUps.map((text) => (
+                    <button
+                      key={text}
+                      type="button"
+                      onClick={() => void send(text)}
+                      className="rounded-full border border-outline-variant px-3 py-1 text-[12.5px] text-on-surface-variant transition hover:border-primary hover:text-primary"
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div ref={bottomRef} />
             </div>
           </div>
@@ -252,7 +280,7 @@ export function ChatView({
 
         <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-10 flex justify-center bg-gradient-to-t from-background via-background/90 to-transparent px-6 pb-6 pt-10">
           <form onSubmit={onSubmit} className="pointer-events-auto w-full max-w-content">
-            <div className="relative flex items-end gap-2 rounded-2xl border border-outline-variant bg-surface-container-lowest p-2 shadow-lg focus-within:border-primary">
+            <div className="relative flex items-end gap-2 rounded-[10px] border border-outline-variant bg-surface-container-lowest p-2 shadow-lg focus-within:border-primary">
               <div className="relative flex min-h-11 flex-1 items-center">
                 <textarea
                   rows={1}
@@ -273,7 +301,7 @@ export function ChatView({
                 type="submit"
                 aria-label="Ask"
                 disabled={busy || !question.trim()}
-                className="mb-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary transition hover:bg-primary-container disabled:opacity-40"
+                className="mb-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary transition hover:bg-primary-container disabled:opacity-40"
               >
                 <Icon name="arrow_upward" filled />
               </button>
