@@ -34,6 +34,19 @@ def is_travel_history(text: str) -> bool:
     return bool(_MARKERS.search(text)) and bool(_ROW.search(text))
 
 
+def _printed_port(value: str) -> str:
+    """The port, or "Unavailable" where the row was cut off before it."""
+    if re.match(r"\d|row\b|unava", value, re.IGNORECASE):
+        return "Unavailable"
+    return value
+
+
+def _certainty(port: str) -> int:
+    if port == "Unavailable":
+        return 0
+    return 2 if re.fullmatch(r"[A-Z]{3}", port) else 1
+
+
 def crossings(text: str) -> list[Crossing]:
     """Every row, oldest first. Overlapping chunks repeat rows; they count once."""
     seen: dict[tuple[date, str], Crossing] = {}
@@ -43,8 +56,11 @@ def crossings(text: str) -> list[Crossing]:
         except ValueError:
             continue
         kind = m[4].lower()
-        port = m[5].strip()
-        seen.setdefault((when, kind), Crossing(when, kind, port))
+        port = _printed_port(m[5].strip())
+        kept = seen.get((when, kind))
+        # A passage can end mid-row, so a later copy may have the port this one lost.
+        if kept is None or _certainty(port) > _certainty(kept.port):
+            seen[(when, kind)] = Crossing(when, kind, port)
     return sorted(seen.values(), key=lambda c: (c.when, c.kind == "arrival"))
 
 

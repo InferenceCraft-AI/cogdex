@@ -718,7 +718,7 @@ def test_cite_finds_short_values() -> None:
 
 def test_ask_my_passport_asks_whose_when_several_exist(tmp_path, monkeypatch) -> None:
     maya = {
-        "content": "PASSPORT\nFull name: MAYA ELENA RIVERA\nGiven names: MAYA\nPassport number: A47291836\n",
+        "content": "PASSPORT\nFull name: MAYA ELENA RIVERA\nGiven names: MAYA\nPassport number: A47291836\nDate of expiry: 2027-03-14\n",
         "source_path": "/x/Maya_Passport.pdf",
     }
     ava = {
@@ -1004,3 +1004,35 @@ def test_one_persons_detail_is_not_given_as_anothers(
     assert someone_elses_fact(question, answer, facts, []) is wrong
     # A document that holds the value is judged by the document checks instead.
     assert not someone_elses_fact(question, answer, facts, [{"content": answer}])
+
+
+def test_an_invented_visa_type_is_never_shown(tmp_path, monkeypatch) -> None:
+    notice = {
+        "content": "NOTICE OF ACTION I-797A\nBeneficiary MENON, DEV\nClass: H1B\n"
+        "Valid from 10/01/2025 to 09/30/2028\n",
+        "source_path": "/x/Dev_I797.pdf",
+    }
+    visitor = {
+        "content": "B1/B2 VISA\nFull name: Priya Nair\nExpires: 2027-09-11\n",
+        "source_path": "/x/Tourist_Visa_Priya.txt",
+    }
+    agent = _agent(tmp_path, [notice, visitor])
+    agent.semantic.document_texts = lambda: {  # type: ignore[method-assign]
+        d["source_path"]: d["content"] for d in (notice, visitor)
+    }
+    monkeypatch.setattr(
+        agent.inference,
+        "generate",
+        lambda *_a, **_k: "Dev is a visitor with a B1/B2 visa, valid until 30 September 2028.",
+    )
+    result = agent.ask("Tell me about Dev's notice")
+    assert "B1" not in result["answer"]
+    assert result["citations"] == []
+
+
+def test_a_letter_may_say_things_no_document_prints(tmp_path, monkeypatch) -> None:
+    lease = {"content": "RESIDENTIAL LEASE\nLandlord Elena Vasquez\n", "source_path": "/x/Lease.txt"}
+    agent = _agent(tmp_path, [lease])
+    letter = "Dear Elena,\n\nPlease could Marcus visit on 14 March 2031?"
+    monkeypatch.setattr(agent.inference, "generate", lambda *_a, **_k: letter)
+    assert "Marcus" in agent.ask("Draft an email to my landlord")["answer"]

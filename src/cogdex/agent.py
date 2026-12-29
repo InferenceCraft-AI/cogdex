@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import birthdays, expiry, iddates, insurance, office, people, taxform, travel
+from cogdex import addresses, admission, birthdays, expiry, grounded, iddates, insurance, office, people, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -584,8 +584,6 @@ _ASKS_WHEN_IT_ENDS = re.compile(
     r"still (?:active|current|good|in force))\b",
     re.IGNORECASE,
 )
-_ASKS_ADDRESS = re.compile(r"\baddress\b(?!\s+book)|\bwhere do(?:es)?\b.*\blive\b", re.IGNORECASE)
-_NOT_POSTAL = re.compile(r"\b(?:e-?mail|web|ip)\b", re.IGNORECASE)
 _ASKS_BIRTHPLACE = re.compile(r"\bwhere (?:was|were|is)\b.*\bborn\b|\bplace of birth\b", re.IGNORECASE)
 _LENGTH = re.compile(r"\b(\d{1,2}) years?(?:,| and)? (\d{1,2}) months?\b", re.IGNORECASE)
 
@@ -916,6 +914,21 @@ class Agent:
         if remembered:
             return {"question": question, **remembered}
 
+        read = addresses.answer(prompt_question, documents) or admission.answer(
+            prompt_question, documents
+        )
+        if read:
+            reply, files, caution = read
+            return {
+                "question": question,
+                "answer": "\n\n".join(part for part in (reply or NOT_FOUND_REPLY, caution) if part),
+                "citations": files,
+                "sources": self.semantic.chunks_for(
+                    [path for path in documents if Path(path).name in files]
+                ),
+                "facts_used": [],
+            }
+
         # After a name clarify, never fold the unresolved "May …" ask back into
         # search — "yes" uses the rewritten question; "what"/"fix it" stand alone.
         search_query = expand_abbreviations(
@@ -941,7 +954,7 @@ class Agent:
         if _HOW_LONG_VALID.search(asked):
             asked = f"{asked} State the date it is valid until."
         # The smaller model stops at the city unless the parts are spelled out.
-        if _ASKS_ADDRESS.search(asked) and not _NOT_POSTAL.search(asked):
+        if addresses.asks(asked):
             asked = f"{asked} Give the full address, starting with the street number."
         elif _ASKS_BIRTHPLACE.search(asked):
             asked = f"{asked} Name the hospital if a document gives one, and the city."
@@ -968,7 +981,13 @@ class Agent:
             temperature=temperature,
         )
         answer = _name_the_owner(_without_opener(_without_working(answer)), prompt_question)
-        answered = not _NO_ANSWER.search(answer.lower())
+        answered = not _NO_ANSWER.search(answer.lower()) and not addresses.is_not_one(
+            prompt_question, answer
+        )
+        if answered:
+            backed = self._backed_up(prompt_question, answer, chunks, shown_facts, documents)
+            answered = backed is not None
+            answer = backed or answer
         if not answered and scoped is None:
             second = self._second_look(asked, search_query, chunks, max_tokens, temperature)
             if second:
@@ -1058,6 +1077,14 @@ class Agent:
                 chunks = self.semantic.chunks_for(
                     [path for path in documents if Path(path).name in citations]
                 )
+        if (
+            answered
+            and answer != NOT_FOUND_REPLY
+            and admission.invents_a_class(
+                prompt_question, answer, documents, citations, self.episodic.recall()
+            )
+        ):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
         table = self._partly_read_table(prompt_question, citations, chunks) if answered else None
         if table:
             answer, citations, note = SPREADSHEET_REPLY.format(name=table), [table], None
@@ -1098,6 +1125,36 @@ class Agent:
         whole = self.semantic.chunks_for(sources, limit=len(shown) + 1) if sources else []
         return name if len(whole) > len(shown) else None
 
+    def _backed_up(
+        self,
+        question: str,
+        answer: str,
+        chunks: list[dict],
+        facts: list[dict],
+        documents: dict[str, str],
+    ) -> str | None:
+        """The answer, less any row its own documents do not print, or None.
+
+        Checked against the documents it came from, not all that were retrieved: the
+        neighbouring one is somebody else's visa.
+        """
+        if not chunks and not facts or not grounded.is_lookup(question):
+            return answer
+        retrieved = list(dict.fromkeys(c["source_path"] for c in chunks if c.get("source_path")))
+        cited = set(cite(answer, chunks, question))
+        own = [path for path in retrieved if Path(path).name in cited] or retrieved
+        sources = [self.episodic.format_for_prompt(facts)] if facts else []
+        for path in own:
+            passages = "\n".join(c["content"] for c in chunks if c.get("source_path") == path)
+            text = f"{documents.get(path, '')}\n{passages}"
+            sources.append(f"{re.sub(r'[_-]+', ' ', Path(path).stem)}\n{text}")
+            if travel.is_travel_history(text):
+                sources.append(travel.summarize(text))
+        sources += [c["content"] for c in chunks if not c.get("source_path")]
+        return grounded.checked(
+            answer, sources, question, datetime.now().astimezone().date()
+        )
+
     def _second_look(
         self,
         question: str,
@@ -1121,10 +1178,13 @@ class Agent:
                 prompt, system=SYSTEM_PROMPT, max_tokens=max_tokens, temperature=temperature
             )
             answer = _name_the_owner(_without_opener(_without_working(answer)), question)
-            if _NO_ANSWER.search(answer.lower()):
+            if _NO_ANSWER.search(answer.lower()) or addresses.is_not_one(question, answer):
                 continue
             printed = "\n".join([Path(source).stem, *(p["content"] for p in passages)])
-            if printed_in(answer, printed, question):
+            documents = {source: "\n".join(p["content"] for p in passages)}
+            if printed_in(answer, printed, question) and self._backed_up(
+                question, answer, passages, [], documents
+            ):
                 return answer, passages
         return None
 
@@ -1178,6 +1238,10 @@ class Agent:
         )
         if not record:
             return None
+        documents = self.semantic.document_texts()
+        if admission.is_someone_elses(question, record, documents):
+            # "Anika's I-94" must not come back as Dev's trips.
+            return {"answer": NOT_FOUND_REPLY, "citations": [], "sources": []}
         whole = self.semantic.chunks_for([record], limit=100) or [
             c for c in chunks if c.get("source_path") == record
         ]

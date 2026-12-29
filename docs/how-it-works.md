@@ -17,6 +17,15 @@ contains them, so a small model cannot mislabel it. Nothing is cited when the
 answer isn't in your documents; Cogdex replies "I couldn't find that in your
 indexed documents."
 
+Every name, number, date and code in an answer the model writes is then looked up in the
+documents it came from. A line that states something they do not print is left out, and
+if that is the answer itself, Cogdex says it couldn't find it. Letters and other new text
+are not checked. The check cannot judge an ordinary word, or a printed value given the
+wrong label, so compare anything important with the document.
+
+I-94 numbers, visa types and the address in an Indian passport are copied from the
+document without the model.
+
 Choosing a source opens the document beside the answer. Choosing one in Home, Documents or
 Expiry dates opens it beside the list. macOS draws PDFs, photos and
 scans as they look in Preview; other files are shown as text. Only documents already in
