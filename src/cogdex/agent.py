@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, office, people, places, taxform, travel
+from cogdex import addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, labelled, office, people, places, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -443,10 +443,19 @@ _OPENER = re.compile(
 )
 
 
+# "The user is asking for Maya's licence." says nothing, and is not the answer.
+_RESTATES = re.compile(
+    r"^\W*(?:the user|the question|you)\s+(?:is|are|has|have|wants?|asks?|asked)\b[^\n]*?"
+    r"(?:(?<!\bDr)(?<!\bMr)(?<!\bMs)[.!?](?=\s)|\n)\s*(?=\S)",
+    re.IGNORECASE,
+)
+
+
 def _without_opener(answer: str) -> str:
     """Drop "Based on the provided documents,": the source is shown under the answer."""
-    bare = _OPENER.sub("", answer, count=1)
-    return bare if bare == answer else bare[0].upper() + bare[1:]
+    bare = _RESTATES.sub("", answer, count=1)
+    bare = _OPENER.sub("", bare, count=1)
+    return bare if bare == answer or not bare else bare[0].upper() + bare[1:]
 
 
 def _without_working(answer: str) -> str:
@@ -642,7 +651,7 @@ def _memory_fact_answer(
     tokens = {t.casefold() for t in person_tokens(question)}
     if not tokens:
         return None
-    q = question.casefold()
+    q = question.casefold().replace("license", "licence")
     owners = relation_owners(question)
     best: dict | None = None
     best_rank = 0
@@ -788,8 +797,10 @@ class Agent:
     ) -> dict:
         turns = _trim_history(history)
 
-        chitchat = small_talk_reply(question, fresh=not turns) or clock_reply(
-            question, datetime.now().astimezone()
+        chitchat = (
+            small_talk_reply(question, fresh=not turns)
+            or clock_reply(question, datetime.now().astimezone())
+            or meaning_reply(question)
         )
         if chitchat:
             return {
@@ -829,7 +840,7 @@ class Agent:
                 question, last_reply, prior
             ) or people.confirmed_whose_question(question, last_reply, prior)
             if confirmed:
-                prompt_question = confirmed
+                prompt_question = expand_abbreviations(confirmed)
                 people_resolved = True
             elif last_reply.startswith(people.WHOSE_PREFIX) and not _is_new_question(question):
                 # "me" / "mine" is not a name on the list. Asking the model
@@ -884,8 +895,10 @@ class Agent:
 
         documents = self.semantic.document_texts()
         prompt_question = people.name_the_spouse(prompt_question, documents)
-        prompt_question = people.name_the_spouse(prompt_question, documents)
         memory_subjects = [f["subject"] for f in self.episodic.recall()]
+        known = people.known_given_names(documents) | people.memory_subjects_as_names(memory_subjects)
+        if not people_resolved:
+            prompt_question = about_the_same_person(prompt_question, turns, known)
         name_check = people.clarify_or_unknown(
             prompt_question,
             documents,
@@ -900,7 +913,9 @@ class Agent:
                 "facts_used": [],
             }
 
-        whose = None if people_resolved else people.clarify_whose(prompt_question, documents)
+        whose = None if people_resolved else people.clarify_whose(
+            _as_if_mine(prompt_question, known), documents
+        )
         if whose:
             return {
                 "question": question,
@@ -926,6 +941,24 @@ class Agent:
                 "sources": self.semantic.chunks_for(
                     [path for path in documents if Path(path).name in files]
                 ),
+                "facts_used": [],
+            }
+
+        # Scoped to the kind of insurance asked about, when it was one.
+        in_scope = {c.get("source_path") for c in scoped} if scoped is not None else None
+        labelled_reply = labelled.answer(
+            prompt_question,
+            {p: t for p, t in documents.items() if in_scope is None or p in in_scope},
+            known,
+            self.episodic.saved_from_documents(),
+        )
+        if labelled_reply:
+            reply, paths = labelled_reply
+            return {
+                "question": question,
+                "answer": f"{reply}\n\n{note}" if note else reply,
+                "citations": [Path(path).name for path in paths],
+                "sources": self.semantic.chunks_for(paths),
                 "facts_used": [],
             }
 
@@ -1303,7 +1336,84 @@ _NAMES_A_DOCUMENT = re.compile(
 
 def expand_abbreviations(text: str) -> str:
     """Spell out "DL", which retrieval and the model otherwise treat as two letters."""
-    return _DL.sub("driver's licence", text)
+    text = _DL.sub("driver's licence", text)
+    # "What's Maya's DL?" is asking for its number.
+    return _BARE_LICENCE.sub(r"\g<0> number", text)
+
+
+_BARE_LICENCE = re.compile(
+    r"^\W*(?:(?:what['\u2019]?s|what is|show|give me|tell me)\s+)?(?:my|our|the|[A-Za-z]+(?:['\u2019]?s)?)\s+"
+    r"driver'?s? licen[cs]e(?=\W*$)",
+    re.IGNORECASE,
+)
+
+_MEANS = re.compile(
+    r"^\W*(?:do you know\s+)?(?:what\s+(?:does|do)\s+(?:an?\s+|the\s+)?(?P<a>[\w-]+)\s+(?:mean|stand for)"
+    r"|do you know what(?:['\u2019]?s|\s+is|\s+are)?\s+(?:an?\s+)?(?P<b>[\w-]+)(?:\s+(?:is|means?|stands for))?"
+    r"|what(?:['\u2019]?s|\s+is)\s+an?\s+(?P<c>[\w-]+))\W*$",
+    re.IGNORECASE,
+)
+_SHORT_FOR = {
+    "dl": "driver's license", "dob": "date of birth", "ssn": "Social Security number",
+    "ein": "employer identification number", "vin": "vehicle identification number, the number that identifies a car",
+    "eob": "explanation of benefits, a health insurer's summary of what it paid and what you owe",
+    "agi": "adjusted gross income", "pcp": "primary care provider",
+}
+
+
+def meaning_reply(question: str) -> str | None:
+    """"What is DL?" asks about the word. The model answered with claims about a licence."""
+    asked = _MEANS.match(question)
+    word = next((part for part in asked.groups() if part), "") if asked else ""
+    meaning = _SHORT_FOR.get(word.casefold())
+    return f"{word.upper()} is short for {meaning}." if meaning else None
+
+
+_PERSONAL_DOCUMENT = re.compile(
+    r"\b(?:(?P<article>the|his|her|their)\s+)?(?P<kind>passport|visa|driver'?s? licen[cs]e|licen[cs]e|"
+    r"ssn|social security|date of birth|birthday|dob)\b(?!\s+plate)",
+    re.IGNORECASE,
+)
+_SEVERAL = re.compile(r"\b(?:all|every\w*|each|both|whose|who|which|list|any|passports|visas|licen[cs]es|birthdays)\b", re.I)
+
+
+def _as_if_mine(question: str, known: set[str]) -> str:
+    """"What's the passport number?" with several passports needs the same "Whose?"."""
+    asks = _PERSONAL_DOCUMENT.search(question)
+    if (
+        not asks
+        or (asks["article"] or "the").casefold() != "the"
+        or not re.match(r"\s+(?:number|no\b|#)", question[asks.end() :], re.IGNORECASE)
+        or _SEVERAL.search(question)
+        or people.is_relation_question(question)
+        or known & set(person_tokens(question))
+    ):
+        return question
+    return f"my {asks['kind']} number"
+
+
+def about_the_same_person(question: str, history: list[dict[str, str]], known: set[str]) -> str:
+    """"What's the DL number?" right after asking about Maya means Maya's."""
+    asks = _PERSONAL_DOCUMENT.search(question)
+    if (
+        not asks
+        or _SEVERAL.search(question)
+        or re.search(r"\b(?:my|our|mine)\b", question, re.IGNORECASE)
+        or people.is_relation_question(question)
+        or known & set(person_tokens(question))
+    ):
+        return question
+    for turn in reversed(history):
+        if turn.get("role") != "user":
+            continue
+        said = turn["content"]
+        names = [t for t in person_tokens(said) if t in known]
+        if people.is_relation_question(said) or len(names) > 1:
+            return question
+        if names:
+            whose = f"{names[0].capitalize()}'s"
+            return f"{question[: asks.start()]}{whose} {question[asks.start('kind') :]}"
+    return question
 
 
 def _is_new_question(question: str) -> bool:

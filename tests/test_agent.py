@@ -2,6 +2,9 @@ import pytest
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from cogdex.agent import (
+    _without_opener,
+    about_the_same_person,
+    meaning_reply,
     MEMORY_CITATION,
     NOT_FOUND_REPLY,
     Agent,
@@ -679,7 +682,8 @@ LEO_VISA_PAGE = {
 
 
 def test_dl_is_spelled_out() -> None:
-    assert expand_abbreviations("what is Leo's DL ?") == "what is Leo's driver's licence ?"
+    assert expand_abbreviations("what is Leo's DL ?") == "what is Leo's driver's licence number ?"
+    assert expand_abbreviations("when does Leo's DL expire?") == "when does Leo's driver's licence expire?"
     assert expand_abbreviations("give D.L. number") == "give driver's licence number"
     assert expand_abbreviations("download the handle") == "download the handle"
 
@@ -1053,3 +1057,57 @@ def test_the_cabins_wifi_is_not_given_for_another_house(tmp_path, monkeypatch) -
     for place in ("at Greg's house", "at home"):
         assert "maple" not in agent.ask(f"What is the wifi password {place}?")["answer"]
     assert "maple" in agent.ask("What is the wifi password at the cabin?")["answer"]
+
+
+def test_what_dl_means_is_not_about_anyones_licence() -> None:
+    assert meaning_reply("do you know what is dl ?") == "DL is short for driver's license."
+    assert meaning_reply("what does EIN mean?").startswith("EIN is short for employer")
+    assert meaning_reply("what's Leo's DL?") is None
+    assert meaning_reply("what is the VIN?") is None
+
+
+def test_a_follow_up_stays_with_the_same_person() -> None:
+    known = {"leo", "maya"}
+    chat = [
+        {"role": "user", "content": "When does Leo's passport expire?"},
+        {"role": "assistant", "content": "Leo's passport expires on 28 May 2027."},
+        {"role": "user", "content": "do you know what is dl ?"},
+    ]
+    assert about_the_same_person("whats the driver's licence number ?", chat, known) == (
+        "whats Leo's driver's licence number ?"
+    )
+    for own in ("What's my passport number?", "Maya's passport number?", "list all passports", "How much is the rent?"):
+        assert about_the_same_person(own, chat, known) == own
+
+
+def test_restating_the_question_is_not_the_answer() -> None:
+    assert _without_opener("The user is asking for Leo's licence. It is 41827365.") == "It is 41827365."
+
+
+def test_a_licence_number_is_read_without_the_model(tmp_path, monkeypatch) -> None:
+    agent = _agent(tmp_path, [LEO_LICENCE])
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: {LEO_LICENCE["source_path"]: LEO_LICENCE["content"]})
+    monkeypatch.setattr(agent.semantic, "chunks_for", lambda *a, **k: [LEO_LICENCE])
+    monkeypatch.setattr(agent.inference, "generate", lambda *a, **k: pytest.fail("the model was asked"))
+    for asked in ("whats Leo\u2019s dl ?", "What is Leo's driver's license number?"):
+        result = agent.ask(asked)
+        assert "41827365" in result["answer"]
+        assert result["citations"] == ["LeoJames_Rivera_DriversLicence.pdf"]
+
+
+def test_whose_is_asked_when_several_people_have_one(tmp_path, monkeypatch) -> None:
+    pages = {
+        LEO_LICENCE["source_path"]: LEO_LICENCE["content"],
+        "/x/Maya_Drivers_Licence.txt": "DRIVER LICENSE\nFull name: Maya Rivera\nDL number: 55291803",
+        "/x/Lab_Results.txt": "Riverside Lab\nGlucose 92 mg/dL",
+    }
+    agent = _agent(tmp_path, [LEO_LICENCE])
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: pages)
+    monkeypatch.setattr(agent.semantic, "chunks_for", lambda *a, **k: [LEO_LICENCE])
+    monkeypatch.setattr(agent.inference, "generate", lambda *a, **k: pytest.fail("the model was asked"))
+    asked = agent.ask("whats the dl number ?")["answer"]
+    assert asked == "Whose driver's licence \u2014 Leo or Maya?"
+    chat = [{"role": "user", "content": "whats the dl number ?"}, {"role": "assistant", "content": asked}]
+    assert "41827365" in agent.ask("Leo", history=chat)["answer"]
+    earlier = [{"role": "user", "content": "whats Leo's address?"}, {"role": "assistant", "content": "..."}]
+    assert "41827365" in agent.ask("whats the dl number ?", history=earlier)["answer"]

@@ -148,5 +148,6 @@ def test_the_model_is_told_when_a_policy_ends_if_the_page_does_not_say_plainly(t
     agent.ask("When does my renters insurance expire?")
     assert "This policy ends on 20 March 2027." in prompts[-1]
 
-    agent.ask("What is my renters insurance policy number?")
-    assert "This policy ends on" not in prompts[-1]
+    # The number is read off the page, without the model.
+    assert "HX445566" in agent.ask("What is my renters insurance policy number?")["answer"]
+    assert len(prompts) == 1

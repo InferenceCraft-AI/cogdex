@@ -32,6 +32,11 @@ deposit. If the page gives one other amount for what was asked, that one is used
 Asked for one fact, Cogdex gives that fact and leaves out what the model wrote after it,
 unless that adds to the answer or limits it. Lists, summaries and letters are not cut.
 
+A value printed beside its label, on any kind of document, is read from the page without the
+model: "Policy number", "Due date", "DL". Every word of the question has to be the label, the
+kind of document or the person, and only one value may fit. Otherwise the model answers, and
+its answer is checked as described here. A value you corrected when saving it is used instead.
+
 I-94 numbers, visa types and the address in an Indian passport are copied from the
 document without the model.
 

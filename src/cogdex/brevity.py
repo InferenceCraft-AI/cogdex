@@ -26,7 +26,11 @@ _BELONGS = re.compile(
     re.IGNORECASE,
 )
 _CONCLUDES = re.compile(r"^\W*(?:therefore|thus|so|hence|this means|in summary|in conclusion)\b", re.IGNORECASE)
-_ABBREVIATED = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|vs|Inc|Ltd|Co|Apt|Ave|Rd|[ap]\.m|e\.g|i\.e|approx)|\b[A-Z])\.$")
+_ABBREVIATED = re.compile(
+    r"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|vs|Inc|Ltd|Co|Apt|Ave|Rd|[ap]\.m|e\.g|i\.e|approx)|\b[A-Z]|"
+    # "4d. DL:" is how a licence numbers its fields.
+    r"(?<![\w.])\**\d{1,2}[a-z])\.$"
+)
 _FACT_LABEL = re.compile(r"^\W*(?:fact|answer|note)\W*:\W*", re.IGNORECASE)
 
 

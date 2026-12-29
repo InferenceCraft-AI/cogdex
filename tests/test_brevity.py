@@ -38,6 +38,7 @@ def test_nothing_is_added_after_the_fact(question, answer, short):
     ("question", "answer"),
     [
         ("Until when is the rate locked?", "It is locked until **4/16/2013 at 5:00 p.m. EDT**."),
+        ("What is Leo's DL number?", "The driver's license number is 4d. DL: 41827365."),
         ("When is the meeting?", "The meeting is at 7 p.m. on 11 January."),
         ("Who is Ava's doctor?", "Ava's doctor is Dr. Lena Okafor."),
         ("What medication does Biscuit take?", "Biscuit takes Apoquel 5.4 mg. He also takes fish oil."),

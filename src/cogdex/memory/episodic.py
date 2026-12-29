@@ -60,6 +60,16 @@ class EpisodicMemory:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def saved_from_documents(self) -> dict[tuple[str, str], str]:
+        """(path, detail) → the value confirmed for it, newest first."""
+        saved: dict[tuple[str, str], str] = {}
+        for source, predicate, value in self.conn.execute(
+            "SELECT source_msg_id, predicate, object FROM facts WHERE source_msg_id LIKE ? ORDER BY id DESC",
+            (f"{DOC_SOURCE}%",),
+        ):
+            saved.setdefault((source.removeprefix(DOC_SOURCE), predicate), value)
+        return saved
+
     def forget(self, fact_id: int) -> bool:
         cursor = self.conn.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
         return cursor.rowcount > 0

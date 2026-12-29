@@ -119,10 +119,50 @@ def pending_under(conn: sqlite3.Connection, root: Path) -> list[Review]:
     return matched
 
 
+# Raise this when ``extract`` learns to read more, so documents read by an older
+# version are looked at again.
+DETAILS_VERSION = "2"
+_DETAILS_KEY = "details_version"
+
+
+def _offer_new_details(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review]:
+    """After an update, offer what this version finds and the last one did not.
+
+    Once per version, so a detail left out on purpose is not asked about forever.
+    What was already confirmed keeps the value it was confirmed with.
+    """
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (_DETAILS_KEY,)).fetchone()
+    if row and row[0] == DETAILS_VERSION:
+        return []
+    offered: list[Review] = []
+    for item in list_reviews(conn, status=None):
+        text = documents.get(item.path)
+        if text is None or item.status == "dismissed":
+            continue
+        found = extract(item.path, text)
+        if found is None:
+            continue
+        if item.status == "confirmed":
+            had = {f.predicate: f.object for f in item.fields}
+            if all(f.predicate in had for f in found.fields):
+                continue
+            kept = tuple(
+                ExtractedField(f.predicate, had.get(f.predicate, f.object)) for f in found.fields
+            )
+            found = Extraction(found.path, found.kind, found.subject or item.subject, kept)
+        review = upsert(conn, found)
+        if review:
+            offered.append(review)
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (_DETAILS_KEY, DETAILS_VERSION)
+    )
+    return offered
+
+
 def backfill(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review]:
     """Queue reviews for indexed documents that have never been confirmed."""
     known = {row["path"] for row in conn.execute("SELECT path FROM reviews")}
-    created: list[Review] = []
+    created: list[Review] = _offer_new_details(conn, documents)
     for path, text in documents.items():
         if path in known:
             continue
