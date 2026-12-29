@@ -200,6 +200,12 @@ def confirm(
         saved.append(
             {"id": fact_id, "subject": about, "predicate": predicate, "object": value}
         )
+    if saved:
+        # Saved again as "Maya Elena Rivera", it must not leave a second "Maya".
+        labels = {item["predicate"] for item in saved}
+        if "full name" in labels:
+            labels.add("given names")
+        memory.forget_other_names(review.path, about, labels)
 
     conn.execute(
         """

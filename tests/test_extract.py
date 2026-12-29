@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from cogdex.extract import extract
 from cogdex.mrz import parse
 
@@ -214,3 +216,35 @@ def test_the_printed_expiry_is_offered_when_the_coded_one_is_misread():
     values = {f.predicate: f.object for f in extract("/docs/Kevin_Passport.pdf", text).fields}
     assert values["passport number"] == "N1234567"
     assert values["date of expiry"] == "2031-06-11"
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        "CLEARVIEW VISION\nMember: Maya Elena Rivera\nMember ID: CV-551902",
+        "Vision Insurance\nMember ID: CV-551902\nMember Name\nMAYA ELENA RIVERA",
+        "Vision Insurance\nSubscriber Name: RIVERA, MAYA ELENA\nSubscriber ID: CV-551902",
+        "Vision Insurance\nName: Maya Elena Rivera  Member ID: CV-551902",
+        "Vision Insurance\nMember since 2019\nMember Services 1-800-555-0100\nPolicyholder: Maya Elena Rivera\nMember ID CV-551902",
+        "Vision Insurance\nID CV5519 02771\n01 MAYA ELENA RIVERA\n02 SAM RIVERA\nGRP: 33018",
+    ],
+)
+def test_the_person_on_an_insurance_card_is_found(card):
+    assert extract("/docs/Vision_Insurance_Card.txt", card).subject == "Maya Elena Rivera"
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        "Vision Insurance\nMember ID: CV-551902\nMember Services 1-800-555-0100",
+        "Vision Insurance\nSubscriber ID: CV-551902\nGroup name: Harbor Mills",
+        "Vision Insurance\nMember since 2019\nMember ID: CV-551902\nPlan name: Clear Choice",
+    ],
+)
+def test_no_name_is_made_up_for_a_card_without_one(card):
+    assert extract("/docs/Vision_Insurance_Card.txt", card).subject == ""
+
+
+def test_a_card_that_says_only_id_gives_its_member_id():
+    found = extract("/docs/Card.pdf", "Aetna\nChoice POS II\nID W1234 56789\n01 MAYA RIVERA\nGRP: 123456-010-00001")
+    assert {f.predicate: f.object for f in found.fields}["member id"] == "W1234 56789"

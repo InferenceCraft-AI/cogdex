@@ -88,6 +88,18 @@ class EpisodicMemory:
                 ).rowcount
         return removed
 
+    def forget_other_names(self, path: str, subject: str, predicates: set[str]) -> int:
+        """Drop these details of the document at ``path`` saved under any other name."""
+        dropped = 0
+        for source in self._sources(path):
+            rows = self.conn.execute(
+                "SELECT id, subject, predicate FROM facts WHERE source_msg_id = ?", (source,)
+            ).fetchall()
+            for row in rows:
+                if row["subject"] != subject and row["predicate"] in predicates:
+                    dropped += self.forget(row["id"])
+        return dropped
+
     def clear(self) -> int:
         cursor = self.conn.execute("DELETE FROM facts")
         return cursor.rowcount

@@ -35,7 +35,7 @@ export function docGroup(name: string): DocGroup {
 
 /** "policy number" → "Policy number" */
 export function sentence(text: string): string {
-  const words = text.replace(/_/g, " ").trim();
+  const words = text.replace(/_/g, " ").replace(/\bid\b/g, "ID").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

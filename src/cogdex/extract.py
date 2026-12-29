@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from cogdex import insurance, mrz, travel
+from cogdex import insurance, mrz, printed, travel
 from cogdex.expiry import _display_name, _kind, expiry_date, policy_end_date
 
 KIND_LABELS = {
@@ -30,6 +30,7 @@ KIND_LABELS = {
 _DOC_WORDS = re.compile(
     r"\b(?:passport|visa|licence|license|insurance|card|health|dental|vision|"
     r"auto|car|home|homeowners?|renters?|life|aetna|cigna|approval|notice|i-?797|"
+    r"tourist|student|scan|scanned|photo|copy|"
     r"declarations?|policy|driver'?s?|h-?1b|h-?4|f-?1)\b",
     re.IGNORECASE,
 )
@@ -40,8 +41,10 @@ _MEMBER = re.compile(
     r"(?=\s*(?:group|grp|plan|payer|subscriber|policy|insur|\n|$))",
     re.IGNORECASE,
 )
+# Not "RXGROUP" or "Rx Group", which is the pharmacy's, nor "Group name".
 _GROUP = re.compile(
-    r"(?:group|grp)\s*(?:number|no|#)?\s*[:#]?\s*([A-Z0-9](?:[A-Z0-9]|-(?=[A-Z0-9])){1,23})\b",
+    r"(?<!rx )(?<!rx-)\b(?:group|grp)\s*(?:number|no|#)?\s*[:#]?\s*"
+    r"((?=[A-Z-]*\d)[A-Z0-9](?:[A-Z0-9]|-(?=[A-Z0-9])){1,23})\b",
     re.IGNORECASE,
 )
 _POLICY_LABEL = re.compile(r"\bpolicy\s*(?:number|no\b\.?|#)\s*[:#]?", re.IGNORECASE)
@@ -66,12 +69,27 @@ _NOT_A_NAME = re.compile(
     r"declarations?|page|plan|type|coverages?|limits?|premium|deductible|vehicle|"
     r"auto|car|home\w*|renters?|property|address|company|companies|specialty|"
     r"protection|payments?|medical|liability|period|term|total|street|avenue|road|"
-    r"drive|lane|llc|inc|progressive|geico|allstate|state farm|liberty mutual)\b",
+    r"drive|lane|llc|inc|services?|since|status|network|signature|member|subscriber|group|"
+    r"benefits?|dependents?|relationship|progressive|geico|allstate|state farm|liberty mutual)\b",
     re.IGNORECASE,
 )
-_SUBSCRIBER = re.compile(
-    r"subscriber(?:\s*name)?\s*[:#]?\s*([A-Z][A-Za-z .'-]{1,40})",
-    re.IGNORECASE,
+# "Member: Maya Rivera", "Subscriber Name MAYA RIVERA", or the name on the next line.
+# Not "Member ID", "Member since 2019" or "Member Services".
+_CARDHOLDER = re.compile(
+    r"^[^\S\n]*(?:(?:primary\s+)?(?:member|subscriber|insured|policy\s?holder|enrollee|cardholder)"
+    r"(?:'s)?(?:[^\S\n]+name)?|name|issued\s+to)[^\S\n]*[:#]?[^\S\n]*\n?[^\S\n]*([^\n]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_NEXT_FIELD = re.compile(
+    r"\s{2,}|\t|[|;]|\s+(?:member|subscriber|id|group|grp|dob|date|plan|rx\w*)\b", re.IGNORECASE
+)
+# Aetna numbers the people on a card, the subscriber first: "01 MAYA RIVERA".
+_NUMBERED_MEMBER = re.compile(r"^[^\S\n]*0[01][^\S\n]+([A-Z][^\n\d]+)$", re.MULTILINE)
+# "ID W1234 56789", on a card that never says "member".
+_BARE_ID = re.compile(
+    r"^[^\S\n]*ID(?:[^\S\n]*(?:no\.?|number|#))?[^\S\n]*:?[^\S\n]*"
+    r"((?=[A-Z0-9 -]*\d{4})[A-Z0-9][A-Z0-9 -]{5,18}[A-Z0-9])[^\S\n]*$",
+    re.MULTILINE,
 )
 _GIVEN = re.compile(
     r"given\s+names?\s*[:\n]\s*([A-Z][A-Z \-]{1,40})",
@@ -187,20 +205,31 @@ def _named_insured(text: str, policy: str | None) -> str | None:
     return None
 
 
-def _insurance_fields(text: str) -> tuple[str | None, list[ExtractedField]]:
+def _cardholder(text: str) -> str | None:
+    """The person a card is issued to. The first, when it lists a family."""
+    for pattern in (_CARDHOLDER, _NUMBERED_MEMBER):
+        for found in pattern.finditer(text):
+            value = _NEXT_FIELD.split(found[1].strip())[0]
+            # "RIVERA, MAYA ELENA"
+            last_first = re.fullmatch(r"([^,]+),\s*([^,]+)", value)
+            person = _person_name(f"{last_first[2]} {last_first[1]}" if last_first else value)
+            if person:
+                return person
+    return None
+
+
+def _insurance_fields(text: str, kind: str) -> tuple[str | None, list[ExtractedField]]:
     member = _MEMBER.search(text)
+    if member is None and kind in ("health", "dental", "vision"):
+        member = _BARE_ID.search(text)
     group = _GROUP.search(text)
     policy = _policy_number(text)
-    subscriber = _SUBSCRIBER.search(text)
     found = [
         _field("member id", member[1] if member else None),
         _field("group number", group[1] if group else None),
         _field("policy number", policy),
     ]
-    if subscriber:
-        subject = title_name(subscriber[1])
-    else:
-        subject = _named_insured(text, policy)
+    subject = _named_insured(text, policy) or _cardholder(text)
     return subject, [field for field in found if field]
 
 
@@ -229,8 +258,8 @@ def extract(path: str, text: str) -> Extraction | None:
         named, fields = _passport_fields(passport)
         if passport.expiry_date is None:
             # Its check digit failed. Offer the printed date to be confirmed.
-            printed = expiry_date(text)
-            expires = _field("date of expiry", printed.isoformat() if printed else None)
+            on_page = expiry_date(text)
+            expires = _field("date of expiry", on_page.isoformat() if on_page else None)
             if expires:
                 fields.append(expires)
         if named:
@@ -241,7 +270,7 @@ def extract(path: str, text: str) -> Extraction | None:
             if insurance_kind == "home" and insurance.is_renters(text):
                 insurance_kind = "renters"
             kind = insurance_kind
-            named, fields = _insurance_fields(text)
+            named, fields = _insurance_fields(text, insurance_kind)
             if named:
                 subject = named
             if fields:
@@ -255,16 +284,27 @@ def extract(path: str, text: str) -> Extraction | None:
         else:
             kind = _card_kind(path, text)
             if kind:
+                when = expiry_date(text)
+                named = printed.holder(kind, text)
+                for predicate, value in printed.details(kind, text, when):
+                    detail = _field(predicate, value)
+                    if detail:
+                        fields.append(detail)
                 given = _GIVEN.search(text)
-                if given:
+                if named:
+                    subject = named
+                elif given:
                     given_name = title_name(given[1])
                     if not subject:
                         subject = given_name
-                    fields.append(ExtractedField("given names", given_name))
-                when = expiry_date(text)
+                    fields.insert(0, ExtractedField("given names", given_name))
                 expiry = _field("date of expiry", when.isoformat() if when else None)
                 if expiry:
                     fields.append(expiry)
+                # A name or birth date alone is no sign of an ID: a vaccination record
+                # and a card statement print those too.
+                if not any(f.predicate.endswith(("number", "expiry")) for f in fields):
+                    return None
 
     fields = [field for field in fields if field.object]
     if not kind or not fields:
