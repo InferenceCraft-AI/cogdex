@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import addresses, admission, birthdays, expiry, grounded, iddates, insurance, office, people, taxform, travel
+from cogdex import addresses, admission, birthdays, expiry, grounded, iddates, insurance, office, people, places, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -1145,12 +1145,15 @@ class Agent:
         own = [path for path in retrieved if Path(path).name in cited] or retrieved
         sources = [self.episodic.format_for_prompt(facts)] if facts else []
         for path in own:
-            passages = "\n".join(c["content"] for c in chunks if c.get("source_path") == path)
-            text = f"{documents.get(path, '')}\n{passages}"
+            passages = [c["content"] for c in chunks if c.get("source_path") == path]
+            # A gap, so the end of one passage is not read as the line above the next.
+            text = "\n\n".join([documents.get(path, ""), *passages])
             sources.append(f"{re.sub(r'[_-]+', ' ', Path(path).stem)}\n{text}")
             if travel.is_travel_history(text):
                 sources.append(travel.summarize(text))
         sources += [c["content"] for c in chunks if not c.get("source_path")]
+        if places.is_another_place(question, answer, sources):
+            return None
         return grounded.checked(
             answer, sources, question, datetime.now().astimezone().date()
         )

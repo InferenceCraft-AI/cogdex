@@ -1036,3 +1036,20 @@ def test_a_letter_may_say_things_no_document_prints(tmp_path, monkeypatch) -> No
     letter = "Dear Elena,\n\nPlease could Marcus visit on 14 March 2031?"
     monkeypatch.setattr(agent.inference, "generate", lambda *_a, **_k: letter)
     assert "Marcus" in agent.ask("Draft an email to my landlord")["answer"]
+
+
+def test_the_cabins_wifi_is_not_given_for_another_house(tmp_path, monkeypatch) -> None:
+    note = {
+        "content": "wifi at the cabin: PineLodge5G\npassword maple-otter-88\nCall Greg about the boiler",
+        "source_path": "/x/Note.png",
+    }
+    agent = _agent(tmp_path, [note])
+    agent.semantic.document_texts = lambda: {  # type: ignore[method-assign]
+        note["source_path"]: note["content"]
+    }
+    monkeypatch.setattr(
+        agent.inference, "generate", lambda *_a, **_k: "The wifi password is maple-otter-88."
+    )
+    for place in ("at Greg's house", "at home"):
+        assert "maple" not in agent.ask(f"What is the wifi password {place}?")["answer"]
+    assert "maple" in agent.ask("What is the wifi password at the cabin?")["answer"]

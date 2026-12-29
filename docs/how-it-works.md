@@ -23,6 +23,9 @@ if that is the answer itself, Cogdex says it couldn't find it. Letters and other
 are not checked. The check cannot judge an ordinary word, or a printed value given the
 wrong label, so compare anything important with the document.
 
+Asked about one place, Cogdex does not give what is printed for another: the cabin's wifi
+password is not the one at home.
+
 I-94 numbers, visa types and the address in an Indian passport are copied from the
 document without the model.
 
