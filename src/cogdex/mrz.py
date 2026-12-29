@@ -103,6 +103,27 @@ def _candidate_lines(text: str) -> list[tuple[str, str]]:
     ]
 
 
+def _with_lost_first_letter(second: str, text: str) -> str:
+    """Put back a first letter OCR dropped, if the page prints the number in full.
+
+    Used only when all three check digits then pass, and only one letter fits.
+    """
+    if _verified(second[0:9], second[9]):
+        return second
+    printed = re.findall(r"(?<![A-Z0-9])[A-Z][A-Z0-9]{6,8}(?![A-Z0-9])", text.upper())
+    repaired = {
+        number[0] + second for number in printed if second.startswith(number[1:])
+    }
+    whole = [
+        line
+        for line in repaired
+        if _verified(line[0:9], line[9])
+        and _verified(line[13:19], line[19])
+        and _verified(line[21:27], line[27])
+    ]
+    return whole[0] if len(whole) == 1 else second
+
+
 def parse(text: str, today: date | None = None) -> Passport | None:
     """Decode the first verifiable passport MRZ in ``text``.
 
@@ -112,6 +133,7 @@ def parse(text: str, today: date | None = None) -> Passport | None:
     now = today or datetime.now().astimezone().date()
 
     for first, second in _candidate_lines(text):
+        second = _with_lost_first_letter(second, text)
         number_field = second[0:9]
         if not _verified(number_field, second[9]):
             continue
