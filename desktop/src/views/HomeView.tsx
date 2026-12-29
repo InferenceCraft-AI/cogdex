@@ -61,8 +61,8 @@ export function HomeView({
           </p>
         </header>
         <section className={`${CARD} mx-auto flex w-full max-w-[560px] flex-col items-center gap-5 p-10 text-center`}>
-          <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-soft text-primary">
-            <Icon name="note_add" className="text-[30px]" />
+          <span className="flex h-14 w-14 items-center justify-center rounded-[10px] bg-primary-soft text-primary">
+            <Icon name="note_add" className="text-[22px]" />
           </span>
           <div>
             <h2 className="text-lg font-semibold">Start with one or two documents</h2>
@@ -88,7 +88,7 @@ export function HomeView({
     <div className={PAGE}>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[30px] font-semibold tracking-tight">{greeting()}</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight">{greeting()}</h1>
           <p className="mt-1 text-sm text-on-surface-variant">
             {plural(documents.length, "document")}, private to this Mac.
           </p>
@@ -108,13 +108,13 @@ export function HomeView({
             onChange={(event) => setQuestion(event.target.value)}
             aria-label="Ask about your documents"
             placeholder="Ask about your documents…"
-            className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-on-surface-variant"
+            className="h-8 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-on-surface-variant"
           />
           <button
             type="submit"
             aria-label="Ask"
             disabled={!question.trim() || !ready}
-            className="flex h-11 items-center rounded-xl bg-primary px-5 text-sm font-semibold text-on-primary transition hover:opacity-90 disabled:opacity-40"
+            className="flex h-8 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-on-primary transition hover:opacity-90 disabled:opacity-40"
           >
             Ask
           </button>
@@ -188,7 +188,7 @@ export function HomeView({
                   <button
                     type="button"
                     onClick={() => onNavigate("people")}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-surface-container-high"
+                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-surface-container-high"
                   >
                     <PersonAvatar name={name} />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{docTitle(name)}</span>
@@ -217,7 +217,7 @@ export function HomeView({
                   title={doc.name}
                   aria-expanded={previewing === doc.path}
                   onClick={() => onPreview(doc.path)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left ${
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${
                     previewing === doc.path ? "bg-primary-soft" : "hover:bg-surface-container-high"
                   }`}
                 >
@@ -272,11 +272,13 @@ function Notice({
   onClick: () => void;
 }) {
   return (
-    <div className="flex items-center gap-4 rounded-2xl bg-warn-soft px-5 py-4">
+    <div
+      title={text}
+      className="flex items-center gap-3 rounded-[10px] border border-outline-variant/70 bg-surface-container-lowest px-4 py-2"
+    >
       <Icon name={icon} className="text-[22px] text-warn" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{title}</p>
-        <p className="text-[13px] text-on-surface-variant">{text}</p>
       </div>
       <button
         type="button"

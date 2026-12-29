@@ -1,6 +1,7 @@
 import { openOnMac } from "../files";
 import { plural, shortenHome } from "../labels";
 import type { ChatSummary, ViewId } from "../types";
+import { useVibrancy } from "../hooks/useVibrancy";
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { ProfileButton } from "./ProfileButton";
@@ -26,7 +27,7 @@ const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: "home", label: "Home", icon: "home" },
   { id: "chat", label: "Ask", icon: "chat_bubble" },
   { id: "documents", label: "Documents", icon: "folder" },
-  { id: "people", label: "Saved details", icon: "group" },
+  { id: "people", label: "Saved details", icon: "bookmark" },
   { id: "reminders", label: "Expiry dates", icon: "event" },
 ];
 
@@ -53,6 +54,7 @@ export function Sidebar({
   onDeleteChat,
   onToast,
 }: Props) {
+  useVibrancy();
   const syncLabel = {
     starting: "Getting ready…",
     reading: "Reading new documents…",
@@ -61,10 +63,10 @@ export function Sidebar({
   }[sync];
 
   return (
-    <aside className="fixed left-0 top-0 z-50 flex h-full w-sidebar flex-col border-r border-outline-variant/60 bg-surface-container-low">
-      <div className="flex items-center gap-2.5 px-5 pb-5 pt-6">
-        <BrandMark className="h-8 w-8" />
-        <span className="text-[17px] font-semibold tracking-tight">Cogdex</span>
+    <aside className="fixed left-0 top-0 z-50 flex h-full w-sidebar flex-col border-r border-outline-variant/60 sidebar-material">
+      <div className="flex items-center gap-2 px-4 pb-3 pt-4">
+        <BrandMark className="h-6 w-6" />
+        <span className="text-sm font-semibold tracking-tight">Cogdex</span>
       </div>
 
       <nav className="space-y-0.5 px-3">
@@ -76,13 +78,13 @@ export function Sidebar({
               type="button"
               aria-current={active ? "page" : undefined}
               onClick={() => onNavigate(item.id)}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
+              className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-[5px] text-left text-[13px] transition ${
                 active
-                  ? "bg-primary-soft font-semibold text-primary"
-                  : "text-on-surface hover:bg-surface-container-high"
+                  ? "bg-on-surface/10 font-semibold text-on-surface"
+                  : "text-on-surface hover:bg-on-surface/5"
               }`}
             >
-              <Icon name={item.icon} filled={active} className="text-[20px]" />
+              <Icon name={item.icon} className={`text-[17px]! ${active ? "text-primary" : ""}`} />
               <span className="flex-1">{item.label}</span>
               {item.id === "reminders" && attention > 0 && (
                 <span
@@ -107,7 +109,7 @@ export function Sidebar({
             onClick={onNewChat}
             className="flex h-7 w-7 items-center justify-center rounded-md text-on-surface-variant transition hover:bg-surface-container-high hover:text-on-surface"
           >
-            <Icon name="edit_square" className="text-[17px]" />
+            <Icon name="edit_square" className="text-[17px]!" />
           </button>
         </div>
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
@@ -139,7 +141,7 @@ export function Sidebar({
                   onClick={() => onDeleteChat(chat)}
                   className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-on-surface-variant opacity-0 transition hover:text-error focus:opacity-100 group-hover:opacity-100"
                 >
-                  <Icon name="delete" className="text-[16px]" />
+                  <Icon name="delete" className="text-[17px]!" />
                 </button>
               </div>
             ))
@@ -149,7 +151,7 @@ export function Sidebar({
 
       <div className="border-t border-outline-variant/60 p-3">
         <div className="flex items-center gap-2.5 px-3 py-1.5">
-          <Icon name={SYNC[sync].icon} className={`text-[18px] ${SYNC[sync].className}`} />
+          <Icon name={SYNC[sync].icon} className={`text-[17px]! ${SYNC[sync].className}`} />
           <div className="min-w-0 flex-1 text-xs">
             <p>{syncLabel}</p>
             {syncSkipped > 0 && sync !== "offline" && (
@@ -170,7 +172,7 @@ export function Sidebar({
               onClick={() => openOnMac(syncDir)}
               className="flex h-7 w-7 items-center justify-center rounded-md text-on-surface-variant transition hover:bg-surface-container-high hover:text-on-surface"
             >
-              <Icon name="folder_open" className="text-[18px]" />
+              <Icon name="folder_open" className="text-[17px]!" />
             </button>
           )}
         </div>
@@ -179,13 +181,13 @@ export function Sidebar({
             type="button"
             aria-current={view === "settings" ? "page" : undefined}
             onClick={() => onNavigate("settings")}
-            className={`flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
+            className={`flex flex-1 items-center gap-2.5 rounded-md px-2.5 py-[5px] text-left text-[13px] transition ${
               view === "settings"
-                ? "bg-primary-soft font-semibold text-primary"
-                : "hover:bg-surface-container-high"
+                ? "bg-on-surface/10 font-semibold"
+                : "hover:bg-on-surface/5"
             }`}
           >
-            <Icon name="settings" filled={view === "settings"} className="text-[20px]" />
+            <Icon name="settings" className={`text-[17px]! ${view === "settings" ? "text-primary" : ""}`} />
             Settings
           </button>
           <ProfileButton onToast={onToast} />

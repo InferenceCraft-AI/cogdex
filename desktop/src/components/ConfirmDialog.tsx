@@ -35,7 +35,8 @@ export function ConfirmDialog({ request, onClose }: Props) {
         closeRef.current();
         return;
       }
-      if (event.key === "Enter") {
+      // A focused button handles Enter itself, so Enter on Cancel cancels.
+      if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault();
         confirmActionRef.current();
       }

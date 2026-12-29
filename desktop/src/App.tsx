@@ -36,6 +36,10 @@ import { Toast } from "./components/Toast";
 import { chooseDocuments } from "./files";
 import { docTitle, plural } from "./labels";
 import { suggestions } from "./suggestions";
+import { DropOverlay } from "./components/DropOverlay";
+import { useFileDrop } from "./hooks/useFileDrop";
+import { useShortcuts } from "./hooks/useShortcuts";
+import { useViewHistory } from "./hooks/useViewHistory";
 import type {
   AskResponse,
   ChatSummary,
@@ -44,7 +48,6 @@ import type {
   Review,
   SavedMessage,
   SetupStatus,
-  ViewId,
 } from "./types";
 import { ChatView } from "./views/ChatView";
 import { DocumentsView } from "./views/DocumentsView";
@@ -57,7 +60,7 @@ import { SetupWizard } from "./views/SetupWizard";
 const EMPTY: Library = { documents: [], facts: [], alerts: [], skipped: [] };
 
 export default function App() {
-  const [view, setView] = useState<ViewId>("home");
+  const { view, setView, back, forward } = useViewHistory("home");
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [needsMove, setNeedsMove] = useState(false);
@@ -303,19 +306,7 @@ export default function App() {
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Couldn't start a new chat", "bad");
     }
-  }, [refreshChats, showToast]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== "n") return;
-      if (event.repeat) return;
-      event.preventDefault();
-      void onNewChat();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onNewChat]);
+  }, [refreshChats, setView, showToast]);
 
   async function onOpenChat(id: number) {
     try {
@@ -383,7 +374,10 @@ export default function App() {
 
   async function onAdd(kind: "files" | "folder") {
     const paths = await chooseDocuments(kind);
-    if (!paths.length) return;
+    if (paths.length) await addPaths(paths, kind);
+  }
+
+  async function addPaths(paths: string[], kind: "files" | "folder") {
     setAdding(true);
     const failed: string[] = [];
     let reason = "";
@@ -441,10 +435,32 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [previewing, reviewOpen]);
 
+  // Shortcuts and drops wait while a dialog is open or the app isn't running yet.
+  const usable = !booting && !bootError && !!status && !reviewOpen && !confirming && !tokenOpen;
+  const go = (move: () => void) => {
+    setShowWizard(false);
+    move();
+  };
+  useShortcuts(usable, {
+    onNewChat: () => void onNewChat(),
+    onSettings: () => go(() => setView("settings")),
+    onSearch: () => {
+      go(() => setView("documents"));
+      requestAnimationFrame(() => document.getElementById("document-search")?.focus());
+    },
+    onBack: () => go(back),
+    onForward: () => go(forward),
+  });
+  const dropping = useFileDrop(usable && !adding, (paths) => {
+    // A name with no extension is taken to be a folder, for the message afterwards.
+    const folder = paths.some((path) => !/\.[a-z0-9]{1,8}$/i.test(path));
+    void addPaths(paths, folder ? "folder" : "files");
+  });
+
   if (needsMove) return <MoveToApplications />;
 
   return (
-    <div className="min-h-full bg-surface text-on-surface">
+    <div className="min-h-full text-on-surface">
       <Sidebar
         view={view}
         onNavigate={(next) => {
@@ -472,7 +488,7 @@ export default function App() {
       />
 
       <div
-        className={`min-h-screen pl-sidebar ${
+        className={`ml-sidebar min-h-screen bg-surface ${
           previewing ? "lg:pr-[calc((100vw-var(--spacing-sidebar))*0.46)]" : ""
         }`}
       >
@@ -604,6 +620,8 @@ export default function App() {
           onToast={showToast}
         />
       )}
+
+      {dropping && <DropOverlay />}
 
       <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
 

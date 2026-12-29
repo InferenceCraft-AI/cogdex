@@ -28,7 +28,7 @@ export function FolderPaused({ syncDir, onResumed, onToast }: Props) {
   return (
     <section
       role="status"
-      className="flex flex-wrap items-center gap-4 rounded-2xl bg-surface-container-high px-5 py-4 text-left text-sm"
+      className="flex flex-wrap items-center gap-4 rounded-[10px] bg-surface-container-high px-5 py-4 text-left text-sm"
     >
       <div className="min-w-[240px] flex-1">
         <h2 className="font-semibold">Cogdex isn’t reading your folder</h2>

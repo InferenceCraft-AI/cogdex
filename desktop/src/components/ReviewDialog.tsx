@@ -33,6 +33,14 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
     setProblem(null);
   }, [current]);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
   if (!current) {
     return null;
   }

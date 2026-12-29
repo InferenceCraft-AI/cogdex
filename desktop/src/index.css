@@ -27,7 +27,7 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
-  --spacing-sidebar: 248px;
+  --spacing-sidebar: 220px;
   --max-width-content: 780px;
 }
 
@@ -92,6 +92,37 @@
 }
 
 .material-symbols-outlined {
-  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  font-variation-settings: "FILL" 0, "wght" 300, "GRAD" 0, "opsz" 20;
   user-select: none;
+}
+
+/* The sidebar imitates macOS material; in the app window the real one shows through. */
+.sidebar-material {
+  background: linear-gradient(175deg, #e3ece7, #e6e8ea);
+}
+
+:root[data-theme="dark"] .sidebar-material {
+  background: linear-gradient(175deg, #1d2a26, #1c1e22);
+}
+
+:root[data-vibrancy],
+:root[data-vibrancy] body,
+:root[data-vibrancy] .sidebar-material {
+  background: transparent;
+}
+
+:where(button, summary, [role="menuitem"]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

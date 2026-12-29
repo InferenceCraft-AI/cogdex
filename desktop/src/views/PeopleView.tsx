@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { deleteFact, rememberFact } from "../api";
+import { ConfirmDialog, type ConfirmRequest } from "../components/ConfirmDialog";
 import { Icon } from "../components/Icon";
 import { docTitle, initials, niceDate, sentence } from "../labels";
 import type { FactRow } from "../types";
@@ -27,7 +28,7 @@ export function PersonAvatar({ name }: { name: string }) {
 }
 
 const FIELD =
-  "h-11 w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm outline-none placeholder:text-on-surface-variant/70 focus:border-primary";
+  "h-8 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3.5 text-sm outline-none placeholder:text-on-surface-variant/70 focus:border-primary";
 
 type Props = {
   facts: FactRow[];
@@ -41,6 +42,7 @@ export function PeopleView({ facts, onChanged, onToast }: Props) {
   const [label, setLabel] = useState("");
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
 
   async function run(work: () => Promise<unknown>, done: string) {
     setBusy(true);
@@ -76,7 +78,7 @@ export function PeopleView({ facts, onChanged, onToast }: Props) {
     <div className={PAGE}>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-semibold tracking-tight">Saved details</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight">Saved details</h1>
           <p className="mt-1 max-w-[560px] text-sm text-on-surface-variant">
             Details you checked or typed in yourself. Cogdex uses them when it answers.
           </p>
@@ -112,7 +114,7 @@ export function PeopleView({ facts, onChanged, onToast }: Props) {
               />
             </label>
           ))}
-          <button type="submit" disabled={busy} className={`${PRIMARY} h-11`}>
+          <button type="submit" disabled={busy} className={`${PRIMARY} h-8`}>
             Save
           </button>
         </form>
@@ -153,7 +155,15 @@ export function PeopleView({ facts, onChanged, onToast }: Props) {
                   <RowButton
                     icon="delete"
                     label={`Remove ${fact.predicate}`}
-                    onClick={() => void run(() => deleteFact(fact.id), `Removed ${fact.predicate}`)}
+                    onClick={() =>
+                      setConfirming({
+                        title: "Remove this saved detail?",
+                        message: `${sentence(fact.predicate)} for ${docTitle(name)} will be removed. Your documents are not changed.`,
+                        confirmLabel: "Remove",
+                        onConfirm: () =>
+                          void run(() => deleteFact(fact.id), `Removed ${fact.predicate}`),
+                      })
+                    }
                   />
                 </div>
               ))}
@@ -161,6 +171,8 @@ export function PeopleView({ facts, onChanged, onToast }: Props) {
           </section>
         ))}
       </div>
+
+      <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
     </div>
   );
 }

@@ -108,7 +108,7 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
 
   return (
     <div className={PAGE}>
-      <h1 className="text-[28px] font-semibold tracking-tight">Settings</h1>
+      <h1 className="text-[22px] font-semibold tracking-tight">Settings</h1>
 
       <MacRequirementsNotice setupComplete={ready} />
 
@@ -298,7 +298,7 @@ function AppearancePicker() {
     <div
       role="radiogroup"
       aria-label="Appearance"
-      className="flex gap-1 rounded-xl bg-surface-container-high p-1"
+      className="flex gap-1 rounded-lg bg-surface-container-high p-1"
     >
       {APPEARANCES.map(([value, label]) => (
         <label
@@ -358,7 +358,7 @@ function DangerButton({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="rounded-xl border border-outline-variant px-4 py-2 text-sm font-medium text-error transition hover:bg-error-container disabled:opacity-50"
+      className="rounded-lg border border-outline-variant px-4 py-2 text-sm font-medium text-error transition hover:bg-error-container disabled:opacity-50"
     >
       {label}
     </button>
