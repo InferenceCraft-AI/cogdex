@@ -27,7 +27,7 @@ const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: "home", label: "Home", icon: "home" },
   { id: "chat", label: "Ask", icon: "chat_bubble" },
   { id: "documents", label: "Documents", icon: "folder" },
-  { id: "people", label: "Saved details", icon: "group" },
+  { id: "people", label: "Saved details", icon: "bookmark" },
   { id: "reminders", label: "Expiry dates", icon: "event" },
 ];
 
