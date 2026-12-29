@@ -32,11 +32,18 @@ def test_new_details_are_offered_once_and_corrections_kept(tmp_path):
         assert review.backfill(conn, PAGE) == []
 
 
-def test_a_waiting_one_is_refreshed_and_a_dismissed_one_left(tmp_path):
+def test_a_waiting_one_is_refreshed(tmp_path):
     with _database(tmp_path) as conn:
         number = _read_by_an_older_version(conn)
         review.backfill(conn, PAGE)
         assert "licence number" in {f.predicate for f in review.get(conn, number).fields}
-    with _database(tmp_path / "b") as conn:
-        review.dismiss(conn, _read_by_an_older_version(conn))
+
+
+def test_one_turned_down_comes_back_only_with_something_new(tmp_path):
+    with _database(tmp_path) as conn:
+        number = _read_by_an_older_version(conn)
+        review.dismiss(conn, number)
+        assert [item.id for item in review.backfill(conn, PAGE)] == [number]
+        review.dismiss(conn, number)
+        conn.execute("DELETE FROM settings WHERE key = 'details_version'")
         assert review.backfill(conn, PAGE) == []

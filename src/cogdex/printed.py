@@ -151,6 +151,66 @@ def holder(kind: str, text: str) -> str | None:
     return None
 
 
+# The number printed in red on a US visa has no label: "K4410982", or eight digits.
+_FOIL = re.compile(r"^[^\S\n]*([A-Z]\d{7}|\d{8})[^\S\n]*$", re.MULTILINE)
+_US_VISA = re.compile(r"\bcontrol[^\S\n]*number\b|^V[A-Z<]USA", re.IGNORECASE | re.MULTILINE)
+_VISA_TYPE = re.compile(r"\bvisa[^\S\n]*type\b[^\n]*((?:\n[^\n]*){1,3})", re.IGNORECASE)
+_VISA_CLASS = re.compile(r"^[^\S\n]*(?:R[^\S\n]+)?([A-Z]-?\d[A-Z]?\d?|TN|TD|B-?1/B-?2)[^\S\n]*$", re.MULTILINE)
+# "18JUN2026", the way a visa prints a date. A border stamp has spaces.
+_VISA_DATE = re.compile(r"\b\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[^\S\n]?(?:19|20)\d{2}\b")
+_VALID_FROM = re.compile(r"\bvalid[^\S\n]+from\b[^\S\n]*:?[^\S\n]*([^\n]{6,40})", re.IGNORECASE)
+_RECEIPT = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{3})(\d{10})(?!\d)")
+
+
+def _foil_number(text: str) -> str | None:
+    if not _US_VISA.search(text):
+        return None
+    # The passport's number has the same shape. It also starts the coded line.
+    passport = _number(_PASSPORT_NUMBER, r"(?=[A-Z]*\d{5})[A-Z0-9]{6,10}", text)
+    found = {
+        value for value in _FOIL.findall(text)
+        if value != passport and not re.search(rf"^{value}<", text, re.MULTILINE)
+    }
+    return found.pop() if len(found) == 1 else None
+
+
+def _visa_type(text: str) -> str | None:
+    found = {value for near in _VISA_TYPE.findall(text) for value in _VISA_CLASS.findall(near)}
+    return found.pop() if len(found) == 1 else None
+
+
+def _issue_date(text: str, expires: date | None) -> str | None:
+    """The one date on a visa that is neither the birth date nor the end."""
+    if not expires or not _US_VISA.search(text):
+        return None
+    born = _birth_date(text, expires)
+    found = {when for value in _VISA_DATE.findall(text) if (when := _first_date(value, "dmy"))}
+    found = {when for when in found if when < expires and when.isoformat() != born}
+    return found.pop().isoformat() if born and len(found) == 1 else None
+
+
+def _start_date(text: str, expires: date | None) -> str | None:
+    order = date_order(text)
+    found = {when for value in _VALID_FROM.findall(text) if (when := _first_date(value, order))}
+    if len(found) != 1 or (expires and min(found) >= expires):
+        return None
+    return found.pop().isoformat()
+
+
+def _receipt_number(text: str) -> str | None:
+    """Three letters and ten digits. A scan reads the letters IOE as "10E" or "108"."""
+    found = set()
+    for at in _RECEIPT_NUMBER.finditer(text):
+        for line in text[at.end() :].split("\n")[:2]:
+            value = _RECEIPT.search(line)
+            if value:
+                letters = "IOE" if re.fullmatch(r"[I1L][O0][E8]", value[1]) else value[1]
+                if letters.isalpha():
+                    found.add(letters + value[2])
+                break
+    return found.pop() if len(found) == 1 else None
+
+
 def details(kind: str, text: str, expires: date | None) -> list[tuple[str, str | None]]:
     """(name, value) pairs in the order a person would check them."""
     found: list[tuple[str, str | None]] = [("full name", holder(kind, text))]
@@ -167,11 +227,17 @@ def details(kind: str, text: str, expires: date | None) -> list[tuple[str, str |
         found.append(("licence number", _number(_LICENCE_NUMBER, shape, text)))
     elif kind == "visa":
         found += [
-            ("visa number", _number(_VISA_NUMBER, r"[A-Z]?\d{7,14}", text)),
+            ("visa type", _visa_type(text)),
+            ("visa number", _number(_VISA_NUMBER, r"[A-Z]?\d{7,14}", text) or _foil_number(text)),
             ("visa control number", _number(_CONTROL_NUMBER, r"\d{12,14}", text)),
+            ("receipt number", _receipt_number(text)),
         ]
     elif kind == "approval":
-        found.append(("receipt number", _number(_RECEIPT_NUMBER, r"[A-Z]{3}\d{10}", text)))
+        found.append(("receipt number", _receipt_number(text)))
     if kind != "approval":
         found.append(("date of birth", _birth_date(text, expires)))
+    if kind == "visa":
+        found.append(("date of issue", _issue_date(text, expires)))
+    if kind in ("visa", "approval"):
+        found.append(("start date", _start_date(text, expires)))
     return found

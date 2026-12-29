@@ -76,3 +76,17 @@ def test_a_value_the_user_corrected_wins():
 def test_a_table_row_is_not_a_label():
     page = {"/x/Shots.txt": "Vaccine  Dose  Date given\nMMR  1  04/25/2020\nMMR  2  05/10/2023"}
     assert labelled.answer("When was the MMR?", page, set()) is None
+
+
+def test_an_approval_notice_by_its_own_dates():
+    page = {
+        "/x/Dev_I797.txt": "# NOTICE OF ACTION I-797A #\nNotice Type: Approval Notice\nBeneficiary A123 456 789\n"
+        "MENON, DEV PRAKASH\nReceipt Number\nIOE0918273645\nValid from 10/01/2025 to 09/30/2028"
+    }
+
+    def said(question):
+        return labelled.answer(question, page, {"dev"})[0]
+
+    assert "expires on **30 September 2028**" in said("When does Dev's I-797 end?")
+    assert "approval notice start date is **1 October 2025**" in said("When does Dev's I-797 start?")
+    assert "IOE0918273645" in said("Receipt number on Dev's I-797")

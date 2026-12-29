@@ -127,3 +127,42 @@ def test_saving_again_under_the_full_name_leaves_no_second_person(tmp_path):
     again = review.upsert_from_text(conn, path, LABELLED)
     review.confirm(conn, again.id, again.subject, again.fields)
     assert {f["subject"] for f in memory.recall()} == {"Maya Elena Rivera", "Maya R"}
+
+
+US_VISA = (
+    "VISA\nIssuing Post Name\nLISBON\nSurname\nRIVERA\nGiven Name\nLEO JAMES\nPassport Number\nD8811024\n"
+    "Issue Date\n22SEP2025\nControl Number\n20251345678901\nVisa Type /Class\nR\nH1B\nBirth Date\nNationality\n"
+    "15JUL1991\nIND\nExpiration Date\n14OCT2028\nK4410982\nPN-CASCADE GRID\n"
+    "VNUSARIVERA<<LEO<JAMES<<<<<<<<<<<<\nD8811024<8IND9107155M2810148H1MDR"
+)
+
+
+def test_the_unlabelled_red_number_is_the_visa_number():
+    found = values("Visa.pdf", US_VISA)
+    assert found["visa number"] == "K4410982"
+    assert found["visa control number"] == "20251345678901"
+    assert (found["visa type"], found["date of issue"]) == ("H1B", "2025-09-22")
+
+
+def test_a_visa_number_is_not_guessed():
+    # Without the red number, the passport's is not offered in its place.
+    assert "visa number" not in values("Visa.pdf", US_VISA.replace("K4410982\n", "D8811024\n"))
+    assert "visa number" not in values("Visa.pdf", US_VISA.replace("K4410982\n", "K4410982\nK4410983\n"))
+
+
+def test_a_border_stamp_is_not_the_issue_date():
+    found = values("Visa.pdf", "DEPARTURE\n03 JUL 2026\n" + US_VISA)
+    assert found["date of issue"] == "2025-09-22"
+
+
+def test_an_approval_notice_has_a_start_an_end_and_a_receipt_number():
+    page = (
+        "NOTICE OF ACTION I-797A\nReceipt Number\nReceived Date\nNotice Type: Approval Notice\n"
+        "Beneficiary A123 456 789\nMENON, DEV PRAKASH\nValid from 10/01/2025 to 09/30/2028\n"
+        "Receipt# 10E0918273645\nVALID FROM 10/01/2025 UNTIL 09/30/2028\nReceipt Number 1080918273645"
+    )
+    found = values("I797.pdf", page)
+    assert found["receipt number"] == "IOE0918273645"
+    assert (found["start date"], found["date of expiry"]) == ("2025-10-01", "2028-09-30")
+    # Two reads that disagree on the digits are left blank.
+    assert "receipt number" not in values("I797.pdf", page.replace("1080918273645", "1080918273646"))

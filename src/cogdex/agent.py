@@ -678,6 +678,9 @@ def _memory_fact_answer(
             continue
         if rank <= best_rank:
             continue
+        # "Visa number" is not the answer to "visa control number".
+        if any(word in q and word not in predicate for word in ("control number", "receipt number")):
+            continue
         # Label must be asked about: "ssn", "fav color", …
         label_words = [w for w in re.split(r"[^a-z0-9]+", predicate) if w]
         if label_words and not all(w in q for w in label_words):

@@ -2,6 +2,7 @@ import pytest
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from cogdex.agent import (
+    _memory_fact_answer,
     _without_opener,
     about_the_same_person,
     meaning_reply,
@@ -1111,3 +1112,9 @@ def test_whose_is_asked_when_several_people_have_one(tmp_path, monkeypatch) -> N
     assert "41827365" in agent.ask("Leo", history=chat)["answer"]
     earlier = [{"role": "user", "content": "whats Leo's address?"}, {"role": "assistant", "content": "..."}]
     assert "41827365" in agent.ask("whats the dl number ?", history=earlier)["answer"]
+
+
+def test_a_visa_number_does_not_answer_for_its_control_number() -> None:
+    facts = [{"subject": "Leo James Rivera", "predicate": "visa number", "object": "K4410982"}]
+    assert _memory_fact_answer("What is Leo's visa number?", facts)
+    assert _memory_fact_answer("What is Leo's visa control number?", facts) is None

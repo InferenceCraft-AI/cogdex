@@ -33,9 +33,12 @@ export function docGroup(name: string): DocGroup {
   return GROUPS.find((group) => group.match.test(title)) ?? OTHER;
 }
 
-/** "policy number" → "Policy number" */
-export function sentence(text: string): string {
-  const words = text.replace(/_/g, " ").replace(/\bid\b/g, "ID").trim();
+/** "policy number" → "Policy number". An approval notice runs from a start date to an end date. */
+export function sentence(text: string, kind = ""): string {
+  const words = `${/^approval/i.test(kind) ? "approval notice " : ""}${text}`
+    .replace(/^approval notice date of expiry$/i, kind ? "end date" : "approval notice end date")
+    .replace(/^approval notice (?=.)/i, (start) => (kind ? "" : start))
+    .replace(/_/g, " ").replace(/\bid\b/g, "ID").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

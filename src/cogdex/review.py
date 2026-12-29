@@ -121,7 +121,7 @@ def pending_under(conn: sqlite3.Connection, root: Path) -> list[Review]:
 
 # Raise this when ``extract`` learns to read more, so documents read by an older
 # version are looked at again.
-DETAILS_VERSION = "2"
+DETAILS_VERSION = "3"
 _DETAILS_KEY = "details_version"
 
 
@@ -137,12 +137,13 @@ def _offer_new_details(conn: sqlite3.Connection, documents: dict[str, str]) -> l
     offered: list[Review] = []
     for item in list_reviews(conn, status=None):
         text = documents.get(item.path)
-        if text is None or item.status == "dismissed":
+        if text is None:
             continue
         found = extract(item.path, text)
         if found is None:
             continue
-        if item.status == "confirmed":
+        if item.status != "pending":
+            # Turned down or saved, it comes back only with something new to check.
             had = {f.predicate: f.object for f in item.fields}
             if all(f.predicate in had for f in found.fields):
                 continue
@@ -186,7 +187,7 @@ def _named_for_policy(kind: str, fields: list[ExtractedField]) -> list[Extracted
         # Likewise a visa's expiry must not replace, or pass for, the passport's.
         return [
             ExtractedField(f"{KIND_LABELS[kind].lower()} {f.predicate.strip()}", f.object)
-            if f.predicate.strip() == "date of expiry"
+            if f.predicate.strip() in ("date of expiry", "date of issue", "start date")
             else f
             for f in fields
         ]

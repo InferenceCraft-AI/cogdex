@@ -26,7 +26,7 @@ _SAME = [
     (r"\bdriv(?:er|ing)'?s?\s+licen[cs]es?\b|\bdln?\b|\blicen[cs]e\b(?!\s+plate)", " licence "),
     (r"\blicen[cs]e\s+plate\b|\bplate\s+number\b", " plate "),
     (r"\bdate\s+of\s+birth\b|\bbirth\s*da(?:te|y)\b|\bdob\b|\bborn\b", " birth "),
-    (r"\bdate\s+of\s+expir\w+\b|\bexpir\w+(?:\s+date)?\b|\bexp\b|\bvalid\s+until\b", " expiry "),
+    (r"\bdate\s+of\s+expir\w+\b|\bexpir\w+(?:\s+date)?\b|\bexp\b|\bvalid\s+until\b|\bends?\b", " expiry "),
     (r"\bdate\s+of\s+issue\b|\bissued?(?:\s+date)?\b|\biss\b", " issue "),
     (r"\bsocial\s+security(?:\s+(?:number|no))?\b|\bssn\b", " ssn "),
     (r"\bemployer\s+(?:identification|id)(?:\s+(?:number|no))?\b|\bein\b", " ein "),
@@ -156,7 +156,8 @@ def read(path: str, text: str) -> Reading | None:
     headings = [
         line for line in head if len(line) < 80 and not _pairs(line) and not line.rstrip().endswith(":")
     ]
-    title = _words(stem) | _words(" ".join(headings))
+    # A stray "#" in a border stamp must not make "number" part of the name.
+    title = (_words(stem) | _words(" ".join(headings))) - {"number", "name", "type", "code"}
 
     values: list[tuple[frozenset[str], str, str, bool]] = []
     holders: list[str] = []
@@ -315,6 +316,8 @@ def answer(
         if document == "driver's licence" and re.search(r"\blicense\b", documents[page.path], re.IGNORECASE):
             document = "driver's license"
         return f"{lead} {document} expires on **{value}**.", list(dict.fromkeys(files))
+    if document and label in ("start date", "date of issue"):
+        said = f"{document} {said}"
     lead = f"{lead} {said}"
     verb = "are" if _PLURAL.search(said) else "is"
     return f"{lead} {verb} **{value.rstrip('.')}**.", list(dict.fromkeys(files))

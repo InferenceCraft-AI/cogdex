@@ -154,7 +154,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
                     className="accent-primary"
                   />
                   <span className="w-[140px] shrink-0 text-xs text-on-surface-variant">
-                    {sentence(field.predicate)}
+                    {sentence(field.predicate, current.kind_label)}
                   </span>
                   <input
                     value={field.object}

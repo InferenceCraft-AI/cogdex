@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addedDate, docGroup, docTitle, initials, isInside, niceDate, parentFolder, plural } from "./labels.ts";
+import { addedDate, docGroup, docTitle, initials, isInside, niceDate, parentFolder, plural, sentence } from "./labels.ts";
 
 test("file names become words", () => {
   assert.equal(docTitle("106_Drivers_Licence_Leo.pdf"), "Drivers Licence Leo");
@@ -54,4 +54,13 @@ test("a document added in the evening shows today, not tomorrow", () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+test("an approval notice has an end date, and other details keep their names", () => {
+  assert.equal(sentence("date of expiry", "Approval notice"), "End date");
+  assert.equal(sentence("receipt number", "Approval notice"), "Receipt number");
+  assert.equal(sentence("approval notice date of expiry"), "Approval notice end date");
+  assert.equal(sentence("approval notice start date"), "Approval notice start date");
+  assert.equal(sentence("date of expiry", "Visa"), "Date of expiry");
+  assert.equal(sentence("member id"), "Member ID");
 });
