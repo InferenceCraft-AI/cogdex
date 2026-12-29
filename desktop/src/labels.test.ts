@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { docGroup, docTitle, initials, niceDate, plural } from "./labels.ts";
+import { addedDate, docGroup, docTitle, initials, isInside, niceDate, parentFolder, plural } from "./labels.ts";
 
 test("file names become words", () => {
   assert.equal(docTitle("106_Drivers_Licence_Leo.pdf"), "Drivers Licence Leo");
@@ -26,4 +26,32 @@ test("small text helpers", () => {
   assert.equal(niceDate("O positive"), "O positive");
   assert.equal(plural(1, "document"), "1 document");
   assert.equal(plural(2, "document"), "2 documents");
+});
+
+test("the folder picker opens beside the current folder, not inside it", () => {
+  assert.equal(parentFolder("/Users/sam/Documents/Cogdex_Sync"), "/Users/sam/Documents");
+  assert.equal(parentFolder("/Users/sam/Documents/Cogdex_Sync/"), "/Users/sam/Documents");
+  assert.equal(parentFolder("/Volumes"), "/");
+});
+
+test("choosing the folder that holds the current one is noticed", () => {
+  assert.ok(isInside("/Users/sam/Documents/Cogdex_Sync", "/Users/sam/Documents"));
+  assert.ok(isInside("/Users/sam/Documents/Cogdex_Sync", "/Users/sam/Documents/"));
+  assert.ok(!isInside("/Users/sam/Documents", "/Users/sam/Documents"));
+  assert.ok(!isInside("/Users/sam/Documents 2/Papers", "/Users/sam/Documents"));
+  assert.ok(!isInside("/Users/sam/Documents", "/Users/sam/Documents/Cogdex_Sync"));
+});
+
+test("a document added in the evening shows today, not tomorrow", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "America/Chicago";
+    assert.equal(addedDate("2026-12-29 02:09:36"), niceDate("2026-12-28"));
+    assert.equal(addedDate("2026-12-29 06:00:00"), niceDate("2026-12-29"));
+    process.env.TZ = "Asia/Kolkata";
+    assert.equal(addedDate("2026-12-28 20:00:00"), niceDate("2026-12-29"));
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

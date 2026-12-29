@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { AddDocuments } from "../components/AddDocuments";
 import { Icon } from "../components/Icon";
 import { openOnMac } from "../files";
-import { DOC_GROUPS, docGroup, docTitle, niceDate, plural, shortenHome } from "../labels";
+import { DOC_GROUPS, addedDate, docGroup, docTitle, plural, shortenHome } from "../labels";
 import type { DocumentRow, SkippedFile } from "../types";
 import { CARD, PAGE } from "../ui";
 
@@ -149,7 +149,7 @@ export function DocumentsView({
                       {docTitle(doc.name)}
                     </span>
                     <span className="text-xs text-on-surface-variant">
-                      Added {niceDate(doc.indexed_at)}
+                      Added {addedDate(doc.indexed_at)}
                     </span>
                     <Icon
                       name="open_in_new"

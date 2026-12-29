@@ -3,7 +3,7 @@ import { AddDocuments } from "../components/AddDocuments";
 import { ExpiryRow } from "../components/ExpiryTimeline";
 import { Icon } from "../components/Icon";
 import { openOnMac } from "../files";
-import { docGroup, docTitle, niceDate, plural } from "../labels";
+import { addedDate, docGroup, docTitle, plural } from "../labels";
 import { suggestions } from "../suggestions";
 import type { Library } from "../types";
 import { CARD, PAGE } from "../ui";
@@ -217,7 +217,7 @@ export function HomeView({
                 >
                   <Icon name={docGroup(doc.name).icon} className="text-[20px] text-primary" />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{docTitle(doc.name)}</span>
-                  <span className="text-xs text-on-surface-variant">{niceDate(doc.indexed_at)}</span>
+                  <span className="text-xs text-on-surface-variant">{addedDate(doc.indexed_at)}</span>
                 </button>
               </li>
             ))}

@@ -15,7 +15,7 @@ import { MacRequirementsNotice } from "../components/MacRequirementsNotice";
 import { ReportIssue } from "../components/ReportIssue";
 import { openTerms } from "../components/TermsGate";
 import { openOnMac } from "../files";
-import { plural, shortenHome } from "../labels";
+import { isInside, parentFolder, plural, shortenHome } from "../labels";
 import { SUPPORT_EMAIL } from "../support";
 import { savedTheme, setTheme, type ThemeChoice } from "../theme";
 import type { SetupStatus } from "../types";
@@ -54,17 +54,36 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
     }
   }
 
+  async function saveFolder(folder: string) {
+    const saved = await setSyncFolder(folder);
+    return `Your Cogdex folder is now ${shortenHome(saved.sync_dir)}`;
+  }
+
   const changeFolder = () =>
     run("folder", async () => {
       const folder = await open({
         directory: true,
         multiple: false,
-        defaultPath: status?.sync_dir,
+        // Opened inside the folder, it shows only greyed-out files and no folder to pick.
+        defaultPath: status ? parentFolder(status.sync_dir) : undefined,
         title: "Choose your Cogdex folder",
       });
-      if (!folder || folder === status?.sync_dir) return null;
-      const saved = await setSyncFolder(folder);
-      return `Your Cogdex folder is now ${shortenHome(saved.sync_dir)}`;
+      if (!folder) return null;
+      if (folder === status?.sync_dir) {
+        return "That’s already your Cogdex folder. Choose a different one to change it.";
+      }
+      // The picker opens one level up, so pressing Open too soon picks all of Documents.
+      if (status && isInside(status.sync_dir, folder)) {
+        setConfirming({
+          title: `Use everything in ${shortenHome(folder)}?`,
+          message:
+            "Your Cogdex folder is inside this one. Cogdex will read every document here, including in all the folders inside it. To use just one of those folders, cancel and select it before pressing Open.",
+          confirmLabel: "Use this folder",
+          onConfirm: () => void run("folder", () => saveFolder(folder)),
+        });
+        return null;
+      }
+      return saveFolder(folder);
     });
 
   const exportSaved = () =>

@@ -49,6 +49,15 @@ export function niceDate(value: string): string {
   );
 }
 
+/** The day a document was added, here. It is stored in UTC: "2026-12-29 02:09:36". */
+export function addedDate(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(value);
+  if (!match) return niceDate(value);
+  const added = new Date(`${match[1]}T${match[2]}Z`);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return niceDate(`${added.getFullYear()}-${two(added.getMonth() + 1)}-${two(added.getDate())}`);
+}
+
 export function initials(name: string): string {
   const parts = name.split(/[\s_]+/).filter((part) => /^\p{L}/u.test(part));
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
@@ -60,6 +69,16 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 
 export function shortenHome(path: string): string {
   return path.replace(/^\/Users\/[^/]+/, "~");
+}
+
+/** The folder a file or folder sits in. */
+export function parentFolder(path: string): string {
+  return path.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
+}
+
+/** Whether `inner` is somewhere inside `outer`. */
+export function isInside(inner: string, outer: string): boolean {
+  return inner.startsWith(`${outer.replace(/\/+$/, "")}/`) && inner !== outer;
 }
 
 /** Same steps as _time_left in expiry.py, so an answer and this screen agree. */
