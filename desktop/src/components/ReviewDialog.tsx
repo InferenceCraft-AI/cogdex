@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { confirmReview, dismissReview } from "../api";
 import type { Review, ReviewField } from "../types";
 import { docTitle, plural, sentence } from "../labels";
 import { Icon } from "./Icon";
 
 type DraftField = ReviewField & { keep: boolean };
+
+/** Shown inside the dialog, beside what needs fixing. */
+type Problem = { where: "subject" | "fields" | "request"; message: string };
 
 type Props = {
   reviews: Review[];
@@ -21,10 +24,13 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
     () => current?.fields.map((field) => ({ ...field, keep: true })) ?? [],
   );
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const subjectRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setSubject(current?.subject ?? "");
     setFields(current?.fields.map((field) => ({ ...field, keep: true })) ?? []);
+    setProblem(null);
   }, [current]);
 
   if (!current) {
@@ -43,13 +49,15 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
   async function onSave() {
     if (!current) return;
     if (!subject.trim()) {
-      onToast("Add who or what these details are about", "bad");
+      setProblem({ where: "subject", message: "Add a name first, so Cogdex knows who or what these belong to." });
+      subjectRef.current?.focus();
       return;
     }
     if (!chosen.length) {
-      onToast("Keep at least one detail, or choose Don’t save", "bad");
+      setProblem({ where: "fields", message: "Keep at least one detail, or choose Don’t save." });
       return;
     }
+    setProblem(null);
     setBusy(true);
     try {
       const saved = await confirmReview(
@@ -60,7 +68,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
       onToast(`Saved ${plural(saved.facts.length, "detail")} for ${subject.trim()}`);
       await finish();
     } catch (error) {
-      onToast(error instanceof Error ? error.message : "Couldn't save", "bad");
+      setProblem({ where: "request", message: error instanceof Error ? error.message : "Couldn’t save. Try again." });
     } finally {
       setBusy(false);
     }
@@ -68,13 +76,14 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
 
   async function onDiscard() {
     if (!current) return;
+    setProblem(null);
     setBusy(true);
     try {
       await dismissReview(current.id);
       onToast("Nothing was saved");
       await finish();
     } catch (error) {
-      onToast(error instanceof Error ? error.message : "Couldn't discard", "bad");
+      setProblem({ where: "request", message: error instanceof Error ? error.message : "That didn’t work. Try again." });
     } finally {
       setBusy(false);
     }
@@ -112,11 +121,22 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
               Who or what is this about?
             </span>
             <input
+              ref={subjectRef}
               value={subject}
               placeholder="e.g. Maya Rivera"
-              onChange={(event) => setSubject(event.target.value)}
-              className="h-11 w-full rounded-lg border border-outline-variant/20 bg-surface-container-highest/50 px-3 text-sm text-on-surface outline-none focus:border-outline"
+              aria-invalid={problem?.where === "subject"}
+              aria-describedby={problem?.where === "subject" ? "review-problem" : undefined}
+              onChange={(event) => {
+                setSubject(event.target.value);
+                setProblem(null);
+              }}
+              className={`h-11 w-full rounded-lg border bg-surface-container-highest/50 px-3 text-sm text-on-surface outline-none ${
+                problem?.where === "subject"
+                  ? "border-error"
+                  : "border-outline-variant/20 focus:border-outline"
+              }`}
             />
+            {problem?.where === "subject" && <ProblemText message={problem.message} />}
           </label>
 
           <div className="space-y-2">
@@ -132,11 +152,12 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
                 <input
                   type="checkbox"
                   checked={field.keep}
-                  onChange={() =>
+                  onChange={() => {
                     setFields((prev) =>
                       prev.map((item, i) => (i === fieldIndex ? { ...item, keep: !item.keep } : item)),
-                    )
-                  }
+                    );
+                    setProblem(null);
+                  }}
                   className="accent-primary"
                 />
                 <span className="w-[140px] shrink-0 text-xs text-on-surface-variant">
@@ -145,21 +166,28 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
                 <input
                   value={field.object}
                   disabled={!field.keep}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setFields((prev) =>
                       prev.map((item, i) =>
                         i === fieldIndex ? { ...item, object: event.target.value } : item,
                       ),
-                    )
-                  }
+                    );
+                    setProblem(null);
+                  }}
                   className="h-9 min-w-0 flex-1 rounded-md border border-outline-variant/15 bg-surface-container-lowest px-2 text-sm text-on-surface outline-none focus:border-outline disabled:opacity-60"
                 />
               </label>
             ))}
           </div>
+          {problem?.where === "fields" && <ProblemText message={problem.message} />}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/10 bg-surface-container-low px-6 py-4">
+          {problem?.where === "request" && (
+            <div className="w-full">
+              <ProblemText message={problem.message} />
+            </div>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -189,5 +217,13 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
         </div>
       </div>
     </div>
+  );
+}
+
+function ProblemText({ message }: { message: string }) {
+  return (
+    <span id="review-problem" role="alert" className="mt-1.5 block text-sm text-error">
+      {message}
+    </span>
   );
 }

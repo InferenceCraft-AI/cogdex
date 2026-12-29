@@ -64,6 +64,7 @@ export default function App() {
   const [showWizard, setShowWizard] = useState(false);
   const [tokenOpen, setTokenOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
   const [toast, setToast] = useState<{ message: string; kind: "ok" | "bad" } | null>(null);
   const [savedChat, setSavedChat] = useState<SavedMessage[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -109,7 +110,9 @@ export default function App() {
 
   const showToast = useCallback((message: string, kind: "ok" | "bad" = "ok") => {
     setToast({ message, kind });
-    window.setTimeout(() => setToast(null), kind === "bad" ? 7000 : 3600);
+    // An earlier message's timer must not take this one away early.
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), kind === "bad" ? 7000 : 3600);
   }, []);
 
   const loadReviews = useCallback(async () => {
@@ -417,7 +420,11 @@ export default function App() {
   ) : null;
 
   // The window itself scrolls, so a new page would open as far down as the last one.
-  useLayoutEffect(() => window.scrollTo(0, 0), [view, showWizard]);
+  useLayoutEffect(() => {
+    // Braces matter: newer browsers return a promise here, and React would
+    // take it for a clean-up function and blank the window.
+    window.scrollTo(0, 0);
+  }, [view, showWizard]);
 
   if (needsMove) return <MoveToApplications />;
 

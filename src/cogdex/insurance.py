@@ -56,6 +56,17 @@ _INSURANCE_SIGNAL = re.compile(
     re.IGNORECASE,
 )
 
+# Gyms, libraries and airlines print a member ID too. Alone it proves nothing.
+_MEMBER_ID = re.compile(r"\bmember id\b", re.IGNORECASE)
+_HEALTH_CLUB = re.compile(
+    r"\bhealth\s*(?:clubs?|(?:&|and)\s*(?:fitness|racquet|wellness))\b", re.IGNORECASE
+)
+_GROUP_NUMBER = re.compile(r"\bgroup\s*(?:number|no\b|#|id\b)", re.IGNORECASE)
+_MEMBERSHIP = re.compile(
+    r"\b(?:gym|fitness|library|club|airlines?|frequent flyer|loyalty|rewards)\b", re.IGNORECASE
+)
+_CARD_KINDS = ("health", "dental", "vision")
+
 _ASKS_ABOUT_INSURANCE = re.compile(r"\binsur(?:ance|er|ed)\b", re.IGNORECASE)
 
 # FTS5 prefilter for candidate documents; classification then decides for real.
@@ -82,9 +93,22 @@ def requested_kinds(text: str) -> set[str]:
     return {kind for kind, pattern in _QUESTION.items() if pattern.search(text)}
 
 
+def _only_a_membership(text: str) -> bool:
+    """Whether a member ID is the only thing that makes this look like insurance."""
+    rest = _HEALTH_CLUB.sub(" ", _MEMBER_ID.sub(" ", text))
+    if _INSURANCE_SIGNAL.search(rest) or _GROUP_NUMBER.search(rest):
+        return False
+    if any(_BRAND[kind].search(rest) for kind in _CARD_KINDS):
+        return False
+    title = "\n".join([line for line in rest.splitlines() if line.strip()][:3])
+    if _HEALTH_CLUB.search(text) or _MEMBERSHIP.search(title):
+        return True
+    return not any(_DOCUMENT[kind].search(rest) for kind in _CARD_KINDS)
+
+
 def classify(text: str) -> str | None:
     """The single insurance kind a document is, or None if it is not an insurance card."""
-    if not _INSURANCE_SIGNAL.search(text):
+    if not _INSURANCE_SIGNAL.search(text) or _only_a_membership(text):
         return None
     # A dental card is a PPO with a member ID too, so what its title says decides.
     title = "\n".join([line for line in text.splitlines() if line.strip()][:3])
