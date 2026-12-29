@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import addresses, admission, amounts, birthdays, expiry, grounded, iddates, insurance, office, people, places, taxform, travel
+from cogdex import addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, office, people, places, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -985,6 +985,7 @@ class Agent:
             prompt_question, answer
         )
         if answered:
+            answer = brevity.shortened(prompt_question, answer)
             backed = self._backed_up(prompt_question, answer, chunks, shown_facts, documents)
             answered = backed is not None
             answer = backed or answer
@@ -1155,6 +1156,8 @@ class Agent:
         if places.is_another_place(question, answer, sources):
             return None
         answer = amounts.corrected(question, answer, sources)
+        if answer is not None:
+            answer = amounts.in_printed_currency(question, answer, sources)
         if answer is None:
             return None
         return grounded.checked(
@@ -1184,6 +1187,7 @@ class Agent:
                 prompt, system=SYSTEM_PROMPT, max_tokens=max_tokens, temperature=temperature
             )
             answer = _name_the_owner(_without_opener(_without_working(answer)), question)
+            answer = brevity.shortened(question, answer)
             if _NO_ANSWER.search(answer.lower()) or addresses.is_not_one(question, answer):
                 continue
             printed = "\n".join([Path(source).stem, *(p["content"] for p in passages)])

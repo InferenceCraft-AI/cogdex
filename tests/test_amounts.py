@@ -2,7 +2,7 @@
 
 import pytest
 
-from cogdex.amounts import corrected
+from cogdex.amounts import corrected, in_printed_currency
 
 LEASE = "Mietvertrag\nDie monatliche Kaltmiete beträgt 890 Euro. Die Kaution beträgt 2.670 Euro."
 POLICY = (
@@ -44,3 +44,11 @@ def test_right_or_unclear_labels_are_left_alone(question, answer, page):
 def test_two_possible_amounts_are_not_chosen_between():
     page = "Pet deposit $300\nSecurity deposit $900\nRent $1,200"
     assert corrected("How much is the deposit?", "The deposit is $1,200.", [page]) is None
+
+
+def test_the_currency_is_the_one_on_the_page():
+    asked = "How much is the deposit?"
+    assert in_printed_currency(asked, "It is $2,670.", [LEASE]) == "It is €2,670."
+    assert in_printed_currency(asked, "It is $46,000.", ["Total 46,000"]) == "It is 46,000."
+    assert in_printed_currency(asked, "It is $2,500.", [POLICY]) == "It is $2,500."
+    assert in_printed_currency(asked, "It is 2,670 Euro.", [LEASE]) == "It is 2,670 Euro."

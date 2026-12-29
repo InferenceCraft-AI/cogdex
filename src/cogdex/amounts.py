@@ -122,3 +122,22 @@ def corrected(question: str, answer: str, pages: Iterable[str]) -> str | None:
     # Something true has to be left for every amount that was asked about.
     left = {kind for _, label in _labelled(rest) for kind in _kinds(label)}
     return rest if wrong <= left else None
+
+
+_CURRENCIES = {
+    "$": r"\$|\busd\b|\bdollars?\b",
+    "€": r"€|\beuros?\b|\beur\b",
+    "£": r"£|\bgbp\b|\bpounds sterling\b",
+    "₹": r"₹|\binr\b|\brupees?\b|\brs\.?(?=\s?\d)",
+}
+
+
+def in_printed_currency(question: str, answer: str, pages: Iterable[str]) -> str:
+    """The model writes "$2,670" for a page that says "2.670 Euro"."""
+    text = "\n".join([*pages, question])
+    printed = {sign for sign, words in _CURRENCIES.items() if re.search(words, text, re.IGNORECASE)}
+    for sign in _CURRENCIES.keys() - printed:
+        # One other currency on the page is the right one. With none, say none.
+        right = next(iter(printed)) if len(printed) == 1 else ""
+        answer = re.sub(rf"{re.escape(sign)}\s?(?=\d)", right, answer)
+    return answer
