@@ -359,24 +359,26 @@ def test_files_that_cannot_be_read_are_reported_once(settings, embedded, no_sett
     folder = settings.sync_dir
     _locked_pdf(folder / "Tax.pdf")
     (folder / "Broken.pdf").write_bytes(b"not a pdf")
-    (folder / "Budget.xlsx").write_bytes(b"PK")
+    (folder / "Budget.numbers").write_bytes(b"PK")
+    (folder / "Accounts.xlsx").write_bytes(b"PK")
     (folder / "Empty.txt").write_text("")
-    (folder / "~$Budget.xlsx").write_bytes(b"PK")
+    (folder / "~$Budget.numbers").write_bytes(b"PK")
     (folder / "song.mp3").write_bytes(b"ID3")
     with _db(settings) as conn:
         reconcile(conn, settings, folder)
         assert _skips(conn) == {
             "Tax.pdf": "it needs a password",
             "Broken.pdf": "it may be damaged",
-            "Budget.xlsx": "Cogdex can't open .xlsx files yet",
+            "Budget.numbers": "Cogdex can't open .numbers files yet",
+            "Accounts.xlsx": "it may be damaged",
             "Empty.txt": "no readable text was found",
         }
         events = recent_events(conn, after=0)
-        assert {e["kind"] for e in events} == {"skipped"} and len(events) == 4
+        assert {e["kind"] for e in events} == {"skipped"} and len(events) == 5
         assert all(e["reason"] for e in events)
         # The next launch scans again; the same files are not news twice.
         reconcile(conn, settings, folder)
-        assert len(recent_events(conn, after=0)) == 4
+        assert len(recent_events(conn, after=0)) == 5
 
 
 def test_a_skipped_file_leaves_the_list_when_fixed_or_deleted(

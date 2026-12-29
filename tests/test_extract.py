@@ -189,3 +189,13 @@ def test_unrelated_dates_are_not_a_policy_end() -> None:
         "Printed 04/30/2026\nBorn 01/22/1985\n"
     )
     assert "policy ends" not in _values(text)
+
+
+def test_the_car_model_is_not_the_policy_number() -> None:
+    text = "Auto Insurance\nGroup: 5512\nPolicy Number\n(see reverse)\nMake/Model\nToyota RAV4\n"
+    assert "policy number" not in _values(text)
+
+
+def test_a_group_number_keeps_every_part() -> None:
+    text = "Health Insurance\nMember ID: W481516234\nGRP: 123456-012-00001\nPAYER NUMBER 60054\n"
+    assert _values(text)["group number"] == "123456-012-00001"

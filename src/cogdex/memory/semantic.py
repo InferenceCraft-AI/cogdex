@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sqlite_vec import serialize_float32
 
-from cogdex import taxform
+from cogdex import office, pdfform, scan, taxform
 from cogdex.config import Settings, get_settings
 from cogdex.inference.ollama import OllamaError
 from cogdex.mrz import prepend_summary
@@ -31,7 +31,7 @@ SUPPORTED_SUFFIXES = {
     ".md",
     ".markdown",
     ".pdf",
-} | IMAGE_SUFFIXES | TEXTUTIL_SUFFIXES
+} | IMAGE_SUFFIXES | TEXTUTIL_SUFFIXES | office.SUFFIXES
 
 EXCLUDED_DIR_NAMES = {".git", "node_modules", "__pycache__", ".cogdex"}
 
@@ -81,6 +81,16 @@ _FTS_STOPWORDS = frozenset({
     "which", "who", "whom", "this", "that", "these", "those", "am", "i", "me",
     "we", "you", "he", "she", "it", "they", "how", "where", "why", "as", "also",
 })
+
+
+def _name_words(path: str) -> list[str]:
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", Path(path).stem)
+    return re.findall(r"[^\W\d_]{3,}", spaced.lower())
+
+
+def _same_word(asked: str, named: str) -> bool:
+    """ "receipts" and "receipt", but not "car" and "care"."""
+    return asked.removesuffix("s") == named.removesuffix("s")
 
 
 def _fts_query(query: str) -> str:
@@ -532,6 +542,8 @@ class SemanticMemory:
             text = self._ocr_image(path)
         elif suffix in TEXTUTIL_SUFFIXES:
             text = self._read_via_textutil(path)
+        elif suffix in office.SUFFIXES:
+            text = office.read(path)
         else:
             text = path.read_text(encoding="utf-8", errors="replace")
 
@@ -580,7 +592,10 @@ class SemanticMemory:
         import pypdfium2 as pdfium
 
         try:
-            return pdfium.PdfDocument(path)
+            doc = pdfium.PdfDocument(path)
+            # Has to come before any page is opened, to see what was typed into a form.
+            doc.init_forms()
+            return doc
         except pdfium.PdfiumError as exc:
             if "password" in str(exc).lower():
                 raise PasswordRequired(
@@ -614,6 +629,9 @@ class SemanticMemory:
                 has_images = self._pdf_page_has_images(page)
                 if self._pdf_text_layer_is_sparse(text, has_images=has_images):
                     text = self._ocr_page(page)
+                form = getattr(doc, "formenv", None)
+                if form:
+                    text = "\n".join([*pdfform.filled_in(form, page), text]).strip()
                 if text:
                     pages.append(text)
         finally:
@@ -638,40 +656,32 @@ class SemanticMemory:
         return False
 
     def _ocr_image(self, path: Path) -> str:
-        try:
-            from ocrmac import ocrmac
-            from PIL import Image
-        except ImportError as exc:
-            raise RuntimeError(
-                "Image OCR requires ocrmac (macOS Apple Vision). Run `uv sync`."
-            ) from exc
+        from PIL import Image, ImageSequence
 
         image_path, cleanup = _prepare_image(path)
         try:
-            image = Image.open(image_path).convert("RGB")
+            with Image.open(image_path) as image:
+                # A scanner saves several pages in one TIFF. The extra pictures inside
+                # an iPhone photo are not pages.
+                frames = ImageSequence.Iterator(image) if image.format == "TIFF" else [image]
+                pages = [self._ocr(frame.convert("RGB")) for frame in frames]
         finally:
             if cleanup is not None:
                 cleanup.unlink(missing_ok=True)
-        annotations = ocrmac.OCR(image, recognition_level="accurate").recognize()
-        text = "\n".join(text for text, *_ in annotations).strip()
-        return self._clean_ocr_text(text)
+        return "\n\n".join(filter(None, pages))
 
     def _ocr_page(self, page) -> str:
         """Fallback for scanned PDFs via Apple Vision (macOS)."""
+        # PDF canvas units are 1/72 inch, so 300 DPI is a scale of 300/72.
+        return self._ocr(page.render(scale=300 / 72).to_pil().convert("RGB"))
+
+    def _ocr(self, image) -> str:
         try:
-            from ocrmac import ocrmac
+            return self._clean_ocr_text(scan.read(image))
         except ImportError as exc:
             raise RuntimeError(
-                "This PDF has no text layer. Install OCR support with `uv sync` "
-                "(requires macOS Apple Vision)."
+                "Reading scans needs Apple Vision (macOS). Run `uv sync`."
             ) from exc
-
-        # PDF canvas units are 1/72 inch, so 300 DPI is a scale of 300/72.
-        bitmap = page.render(scale=300 / 72)
-        image = bitmap.to_pil().convert("RGB")
-        annotations = ocrmac.OCR(image, recognition_level="accurate").recognize()
-        text = "\n".join(text for text, *_ in annotations).strip()
-        return self._clean_ocr_text(text)
 
     def _clean_ocr_text(self, text: str) -> str:
         """Fix high-confidence OCR misreads without inventing new facts."""
@@ -905,6 +915,47 @@ class SemanticMemory:
             rest = [chunk for chunk in primary if _chunk_key(chunk) not in seen]
             return (subject + rest)[:k]
         return primary[:k]
+
+    def likeliest_documents(self, query: str, hits: list[dict], limit: int = 3) -> list[str]:
+        """Files to read on their own when the usual passages held no answer.
+
+        A photo called "Cafe lunch receipt" does not say any of those words itself,
+        so a file whose name answers to the question comes before the best passages.
+        """
+        words = {
+            word for word in re.findall(r"[^\W\d_]{3,}", query.lower()) if word not in _FTS_STOPWORDS
+        }
+        paths = [
+            row["source_path"]
+            for row in self.conn.execute("SELECT DISTINCT source_path FROM chunks")
+            if row["source_path"]
+        ]
+        named: dict[str, set[str]] = {}
+        for path in paths:
+            for word in words:
+                if any(_same_word(word, part) for part in _name_words(path)):
+                    named.setdefault(word, set()).add(path)
+        scores: dict[str, float] = {}
+        for files in named.values():
+            for path in files:
+                scores[path] = scores.get(path, 0) + 1 / len(files)
+        # Half a point: one word that at most two files share.
+        by_name = sorted((p for p in scores if scores[p] >= 0.5), key=lambda p: (-scores[p], p))
+        by_text = [hit["source_path"] for hit in hits if hit.get("source_path")]
+        first = by_name[:1] + by_text[:1] + by_name[1:2] + by_text
+        return list(dict.fromkeys(first))[:limit]
+
+    def best_passages(self, query: str, source: str, limit: int = 8) -> list[dict]:
+        """One document's passages for ``query``, in reading order; all of a short one."""
+        whole = self.chunks_for([source], limit=limit + 1)
+        if len(whole) <= limit:
+            return whole
+        rankings = [
+            [hit for hit in ranking if hit.get("source_path") == source]
+            for ranking in (self._by_vector(query, 200), self._by_keyword(query, 200))
+        ]
+        best = self._fuse(rankings, limit) or whole[:limit]
+        return sorted(best, key=lambda hit: hit.get("chunk_index") or 0)
 
     def someone_elses_id(self, query: str, cited: list[str], chunks: list[dict]) -> bool:
         """True when an ID document behind an answer belongs to someone not asked about.

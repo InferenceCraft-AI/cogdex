@@ -41,7 +41,7 @@ _MEMBER = re.compile(
     re.IGNORECASE,
 )
 _GROUP = re.compile(
-    r"(?:group|grp)\s*(?:number|no|#)?\s*[:#]?\s*([A-Z0-9]{2,12})\b",
+    r"(?:group|grp)\s*(?:number|no|#)?\s*[:#]?\s*([A-Z0-9](?:[A-Z0-9]|-(?=[A-Z0-9])){1,23})\b",
     re.IGNORECASE,
 )
 _POLICY_LABEL = re.compile(r"\bpolicy\s*(?:number|no\b\.?|#)\s*[:#]?", re.IGNORECASE)
@@ -156,7 +156,8 @@ def _policy_number(text: str) -> str | None:
     found: set[str] = set()
     for label in labels:
         for token in _POLICY_TOKEN.finditer(text, label.end(), label.end() + 800):
-            if _is_policy_id(token[0]) and not _OTHER_NUMBER.search(text[: token.start()][-60:]):
+            # Away from its label, "RAV4" or "F-150" is the car.
+            if len(token[0]) >= 6 and _is_policy_id(token[0]) and not _OTHER_NUMBER.search(text[: token.start()][-60:]):
                 found.add(token[0])
     lettered = {token for token in found if re.search(r"[A-Za-z]", token)}
     for group in (lettered, found):

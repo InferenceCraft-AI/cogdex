@@ -26,6 +26,9 @@ Supported types:
 | PDF           | `.pdf`                                                | Text layer, else Apple Vision OCR |
 | Images        | `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff`, `.heic`, `.heif` | Apple Vision OCR                  |
 | Word and docs | `.doc`, `.docx`, `.rtf`, `.odt`                        | macOS `textutil`                  |
+| Spreadsheets  | `.xlsx`, `.csv`, `.tsv`                               | One line per row, with column names |
+| Slides        | `.pptx`                                               | Text, tables and speaker notes    |
+| Emails, pages | `.eml`, `.html`, `.htm`                               | Text; email attachments are named, not read |
 
 Word, RTF, and OpenDocument files go through `/usr/bin/textutil`, which ships with
 macOS, so they cost no extra dependency. This covers legacy `.doc` too — the Word 97

@@ -24,3 +24,11 @@ def _leave_the_real_reminders_alone(
     from cogdex.notify import launchd
 
     monkeypatch.setattr(launchd, "PLIST_PATH", tmp_path_factory.mktemp("agent") / "agent.plist")
+
+
+@pytest.fixture(autouse=True)
+def _same_dates_on_every_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The region of the Mac running the tests must not change what they read."""
+    from cogdex import dates
+
+    monkeypatch.setattr(dates, "_region", lambda: None)

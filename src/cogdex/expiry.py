@@ -15,7 +15,7 @@ from itertools import pairwise
 from pathlib import Path
 
 from cogdex import travel
-from cogdex.dates import _infer_order, _scan, _settle
+from cogdex.dates import _scan, _settle, date_order
 
 # The label and then its date, within a short window: OCR often puts the value on
 # the next line ("Expiration Date\n14OCT2028"), and bilingual passports put a whole
@@ -85,7 +85,7 @@ def _compact_dates(window: str) -> list[tuple[int, date]]:
     return found
 
 
-def _first_date(window: str, order: str | None) -> date | None:
+def _first_date(window: str, order: str) -> date | None:
     candidates = [
         (start, _settle(resolved, order).primary) for start, _, resolved in _scan(window)
     ]
@@ -99,7 +99,7 @@ def expiry_date(text: str) -> date | None:
     if mrz:
         return date(int(mrz[1]), int(mrz[2]), int(mrz[3]))
 
-    order = _infer_order(text)
+    order = date_order(text)
     found: list[date] = []
     for m in _LABEL.finditer(text):
         before = text[max(0, m.start() - 40) : m.start()]
@@ -269,16 +269,18 @@ _BETWEEN_TERM_DATES = re.compile(r"\s*(?:to|until|thru|through|-|–)?\s*", re.I
 def policy_end_date(text: str) -> date | None:
     """The date an insurance policy ends, or None if the page does not make it clear.
 
-    Declarations pages print the labels in one column and the dates in another, so
-    no label sits beside its date. The policy term still shows: a start date and
-    then an end date six or twelve months later.
+    ``text`` must be from an insurance document. Declarations pages print the labels
+    in one column and the dates in another, so no label sits beside its date. The
+    policy term still shows: a start date and then an end date six or twelve months
+    later.
     """
-    stated = expiry_date(text)
-    if stated:
-        return stated
+    return expiry_date(text) or _policy_term_end(text)
+
+
+def _policy_term_end(text: str) -> date | None:
     if not _POLICY_TERM.search(text):
         return None
-    order = _infer_order(text)
+    order = date_order(text)
     dates = [
         (start, end, _settle(resolved, order).primary) for start, end, resolved in _scan(text)
     ]
@@ -292,6 +294,19 @@ def policy_end_date(text: str) -> date | None:
     return ends.pop() if len(ends) == 1 else None
 
 
+def unlabelled_policy_end(text: str) -> date | None:
+    """When a policy ends, if only its term shows it. None for anything else.
+
+    Readers of the page, the model included, miss this date without help.
+    """
+    # insurance.py imports this module.
+    from cogdex import insurance
+
+    if expiry_date(text) or not insurance.classify(text):
+        return None
+    return _policy_term_end(text)
+
+
 def _count(n: int) -> str:
     words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
     return words[n] if n < len(words) else str(n)
@@ -303,7 +318,10 @@ def find_expiries(documents: dict[str, str]) -> list[Expiry]:
     for path, text in documents.items():
         if travel.is_travel_history(text):
             continue
+        kind = _kind(Path(path).name, text)
         when = expiry_date(text)
+        if not when:
+            when, kind = unlabelled_policy_end(text), "Insurance"
         if when:
-            found.append(Expiry(path, _display_name(path), _kind(Path(path).name, text), when))
+            found.append(Expiry(path, _display_name(path), kind, when))
     return sorted(found, key=lambda e: e.expires_on)

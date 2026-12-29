@@ -1,11 +1,12 @@
+import calendar
 import re
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import birthdays, expiry, insurance, people, taxform, travel
+from cogdex import birthdays, expiry, insurance, office, people, taxform, travel
 from cogdex.config import Settings, get_settings
-from cogdex.dates import dates_in, plausible_dates, reference_block
+from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
 from cogdex.memory.episodic import EpisodicMemory
 from cogdex.memory.semantic import (
@@ -116,6 +117,10 @@ _HAS_RX = re.compile(
 # sentinel is replaced: a draft may legitimately say "I don't know if I can come".
 _BARE_NO_ANSWER = re.compile(r"^\s*I (?:do not|don't) know\.?\s*$", re.IGNORECASE)
 NOT_FOUND_REPLY = "I couldn't find that in your indexed documents."
+SPREADSHEET_REPLY = (
+    "That needs every row of {name}, and I can only look up a few rows at a time. "
+    "Open the file to be sure. I can find a single entry in it if you tell me which one."
+)
 
 # Small models ignore the greeting exception once retrieved documents sit in the
 # prompt ("How are you" got "I am functioning within normal parameters"), so small
@@ -569,10 +574,39 @@ def _history_without_failed_lookups(
 
 
 _HOW_LONG_VALID = re.compile(r"\bhow long\b.*\b(?:valid|good|last)\b", re.IGNORECASE)
+_COMPARES_ROWS = re.compile(
+    r"\b(?:largest|biggest|highest|lowest|smallest|cheapest|most|least|fewest|longest|shortest|"
+    r"maximum|minimum|average|mean|median|sum|add up|adds up|altogether|in total|how many|count)\b",
+    re.IGNORECASE,
+)
+_ASKS_WHEN_IT_ENDS = re.compile(
+    r"\b(?:expir\w*|ends?|ended|valid|renew\w*|run(?:s|ning)? out|laps\w*|"
+    r"still (?:active|current|good|in force))\b",
+    re.IGNORECASE,
+)
 _ASKS_ADDRESS = re.compile(r"\baddress\b(?!\s+book)|\bwhere do(?:es)?\b.*\blive\b", re.IGNORECASE)
 _NOT_POSTAL = re.compile(r"\b(?:e-?mail|web|ip)\b", re.IGNORECASE)
 _ASKS_BIRTHPLACE = re.compile(r"\bwhere (?:was|were|is)\b.*\bborn\b|\bplace of birth\b", re.IGNORECASE)
 _LENGTH = re.compile(r"\b(\d{1,2}) years?(?:,| and)? (\d{1,2}) months?\b", re.IGNORECASE)
+
+
+def printed_in(answer: str, text: str, question: str = "") -> bool:
+    """True when ``text`` prints every number and name that ``answer`` adds."""
+
+    def numbers(value: str) -> set[str]:
+        value = re.sub(r"(?<=\d)([.,]) (?=\d{3}\b)", r"\1", value)
+        runs = re.findall(r"\d[\d.,\u00a0]*", value)
+        # "2,670" for a printed "2.670", and "16" for the day in "4/16/2013".
+        return {re.sub(r"\D", "", re.sub(r"[.,]00?$", "", run.rstrip("., "))).lstrip("0") for run in runs}
+
+    source = f"{text}\n{question}"
+    words = {word.casefold() for word in re.findall(r"[^\W\d_]{3,}", source)}
+    months = {calendar.month_name[i].casefold() for i in range(1, 13)}
+    names = {
+        word.casefold()
+        for word in re.findall(r"(?<![.!?:*\n] )(?<!^)\b[A-Z][^\W\d_]{2,}", answer)
+    }
+    return numbers(answer) <= numbers(source) | {""} and names <= words | months
 
 
 def _unsupported_length(answer: str, chunks: list[dict]) -> bool:
@@ -677,7 +711,10 @@ class Agent:
         *,
         history: list[dict[str, str]] | None = None,
         chunks: list[dict] | None = None,
+        notes: dict[str, str] | None = None,
     ) -> tuple[str, list[dict], list[dict]]:
+        """``notes`` maps a source path to a line to add to its first block."""
+        notes = dict(notes or {})
         if chunks is None:
             chunks = self.semantic.search(_with_prior_question(question, history))
         facts = self.episodic.recall()
@@ -717,9 +754,18 @@ class Agent:
             # Resolved dates sit inside the block they came from. A single list
             # covering every document reads as a pool of interchangeable dates, and
             # the model answers "when does my visa expire" with a passport's expiry.
-            dates = reference_block(body, now)
+            # An excerpt may not say which country it is from; the rest may.
+            whole_text = None
+            if source and order_unclear(body):
+                whole_text = "\n".join(
+                    c["content"] for c in self.semantic.chunks_for([source], limit=100)
+                )
+            dates = reference_block(body, now, document=whole_text)
             if dates:
                 body = f"{body}\n\n{dates}"
+            note = notes.pop(source, None)
+            if note:
+                body = f"{note}\n\n{body}"
             blocks.append(f'<document source="{name}">\n{body}\n</document>')
         context = "\n\n".join(blocks)
 
@@ -901,7 +947,15 @@ class Agent:
             asked = f"{asked} Name the hospital if a document gives one, and the city."
         elif asks_tax_result:
             asked = f"{asked} State the tax refund amount, or the amount owed if there is no refund."
-        user_block, chunks, facts = self.build_prompt(asked, history=turns, chunks=chunks)
+        policy_ends: dict[str, str] = {}
+        if _ASKS_WHEN_IT_ENDS.search(asked):
+            for source in {c["source_path"] for c in chunks if c.get("source_path")}:
+                ends = expiry.unlabelled_policy_end(documents.get(source, ""))
+                if ends:
+                    policy_ends[source] = f"This policy ends on {ends:%-d %B %Y}."
+        user_block, chunks, facts = self.build_prompt(
+            asked, history=turns, chunks=chunks, notes=policy_ends
+        )
         shown_facts = facts_for(_with_prior_question(asked, turns), facts)
         # Prior "I couldn't find that" / "I don't know who…" turns make the model
         # echo not-found even when Memory has the answer. Drop those for generation.
@@ -915,6 +969,11 @@ class Agent:
         )
         answer = _name_the_owner(_without_opener(_without_working(answer)), prompt_question)
         answered = not _NO_ANSWER.search(answer.lower())
+        if not answered and scoped is None:
+            second = self._second_look(asked, search_query, chunks, max_tokens, temperature)
+            if second:
+                answer, chunks = second
+                answered = True
         memory_hit = _memory_fact_answer(prompt_question, facts)
         if not answered:
             # The glasses file was in context; the model still wrote "not found".
@@ -989,6 +1048,9 @@ class Agent:
         ):
             # A passport number labeled as a Social Security number is not that number.
             answer, citations, note = NOT_FOUND_REPLY, [], None
+        table = self._partly_read_table(prompt_question, citations, chunks) if answered else None
+        if table:
+            answer, citations, note = SPREADSHEET_REPLY.format(name=table), [table], None
         if note and answered:
             answer = f"{answer}\n\n{note}"
         if _BARE_NO_ANSWER.match(answer):
@@ -1009,6 +1071,52 @@ class Agent:
             "sources": chunks,
             "facts_used": shown_facts,
         }
+
+    def _partly_read_table(self, question: str, citations: list[str], chunks: list[dict]) -> str | None:
+        """The spreadsheet behind an answer that compares or adds up rows, if only
+        some of its rows were shown to the model.
+
+        It names the largest value it can see, and sounds sure.
+        """
+        if not _COMPARES_ROWS.search(question) or len(citations) > 1 or not chunks:
+            return None
+        name = citations[0] if citations else Path(chunks[0].get("source_path") or "").name
+        if Path(name).suffix.lower() not in office.TABLE_SUFFIXES:
+            return None
+        shown = [c for c in chunks if Path(c.get("source_path") or "").name == name]
+        sources = sorted({c["source_path"] for c in shown})
+        whole = self.semantic.chunks_for(sources, limit=len(shown) + 1) if sources else []
+        return name if len(whole) > len(shown) else None
+
+    def _second_look(
+        self,
+        question: str,
+        search_query: str,
+        chunks: list[dict],
+        max_tokens: int,
+        temperature: float | None,
+    ) -> tuple[str, list[dict]] | None:
+        """Read the likeliest documents one at a time after "I do not know".
+
+        The small model often gives up on the right passage when nine unrelated ones
+        surround it. Alone with a document it may also make something up, so the
+        reply counts only if that document prints the names and numbers in it.
+        """
+        for source in self.semantic.likeliest_documents(search_query, chunks):
+            passages = self.semantic.best_passages(search_query, source)
+            if not passages:
+                continue
+            prompt, passages, _ = self.build_prompt(question, chunks=passages)
+            answer = self.inference.generate(
+                prompt, system=SYSTEM_PROMPT, max_tokens=max_tokens, temperature=temperature
+            )
+            answer = _name_the_owner(_without_opener(_without_working(answer)), question)
+            if _NO_ANSWER.search(answer.lower()):
+                continue
+            printed = "\n".join([Path(source).stem, *(p["content"] for p in passages)])
+            if printed_in(answer, printed, question):
+                return answer, passages
+        return None
 
     def _remembered_identifier(self, question: str) -> dict | None:
         """Answer a passport, licence, or similar number from memory, without the model.

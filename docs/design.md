@@ -165,8 +165,9 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
 |------|------------|----------------------|
 | Plain text | `.txt`, `.md`, `.markdown` | UTF-8 |
 | PDF | `.pdf` | PDFium text layer; else rasterize @ 300 DPI → Apple Vision OCR |
-| Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff` | Apple Vision (`ocrmac`) |
+| Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff`, `.heic`, `.heif` | Apple Vision; values are put back beside their labels (`scan.py`) |
 | Office | `.doc`, `.docx`, `.rtf`, `.odt` | `/usr/bin/textutil -convert txt` (no OCR fallback) |
+| Spreadsheets, slides, email, web | `.xlsx`, `.csv`, `.tsv`, `.pptx`, `.eml`, `.html`, `.htm` | Standard library only (`office.py`) |
 
 Flow for a file:
 

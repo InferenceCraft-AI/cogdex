@@ -31,7 +31,7 @@ SYNC_PAUSED_KEY = "sync_paused"
 # Documents someone would expect Cogdex to read, but it cannot. Anything else it
 # does not support (code, music, archives) is ignored without a message.
 UNREADABLE_SUFFIXES = {
-    ".xls", ".xlsx", ".csv", ".numbers", ".ppt", ".pptx", ".key", ".pages", ".eml", ".msg",
+    ".xls", ".numbers", ".ppt", ".key", ".pages", ".msg",
 }
 
 # A file still being copied or downloaded can look damaged. One that fails is read

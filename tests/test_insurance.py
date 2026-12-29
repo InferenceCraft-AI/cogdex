@@ -132,3 +132,21 @@ def test_no_insurance_on_file_falls_back_to_normal_answering(tmp_path) -> None:
     agent.inference.generate = lambda *_a, **_k: "I do not know."  # type: ignore[method-assign]
 
     assert agent.ask("whats my insurance number")["answer"] == NOT_FOUND_REPLY
+
+
+RENTERS_POLICY = (
+    "Policy Number:\nNamed Insured:\nHomeowners Declaration Page\nHX445566\nSAM RIVERA\n"
+    "03/20/2026\n03/20/2027\nPlan Type: HO4\nPolicy Inception:\nPolicy Expiration:\n"
+    "Renters Protection Policy\n"
+)
+
+
+def test_the_model_is_told_when_a_policy_ends_if_the_page_does_not_say_plainly(tmp_path) -> None:
+    documents = {"/x/Renters.pdf": RENTERS_POLICY}
+    agent, prompts = _agent(tmp_path, documents)
+    agent.semantic.document_texts = lambda: documents  # type: ignore[method-assign]
+    agent.ask("When does my renters insurance expire?")
+    assert "This policy ends on 20 March 2027." in prompts[-1]
+
+    agent.ask("What is my renters insurance policy number?")
+    assert "This policy ends on" not in prompts[-1]

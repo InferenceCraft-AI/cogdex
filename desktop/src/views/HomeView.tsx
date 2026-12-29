@@ -64,8 +64,8 @@ export function HomeView({
           <div>
             <h2 className="text-lg font-semibold">Start with one or two documents</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-on-surface-variant">
-              A passport, an insurance card or a lease works well. PDFs, photos, scans and Word
-              files are all fine. Your originals are not moved or changed.
+              A passport, an insurance card or a lease works well. PDFs, photos, scans, Word
+              and Excel files are all fine. Your originals are not moved or changed.
             </p>
           </div>
           <AddDocuments adding={adding} onAdd={onAdd} />

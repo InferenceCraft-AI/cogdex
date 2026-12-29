@@ -29,11 +29,12 @@ The install page shows how.
 
 *The people and documents shown are fictional.*
 
-Supported files: PDF, Word, RTF, OpenDocument, text, Markdown, and images including HEIC.
+Supported files: PDF (including filled-in forms and scans), Word, Excel, CSV, PowerPoint,
+saved emails, web pages, RTF, OpenDocument, text, Markdown, and images including HEIC.
 
 If a file cannot be read, Cogdex says so and lists it under **Documents**,
 in **Couldn’t read**. That includes a PDF that needs a password, a damaged file, a
-file with no readable text, and types it cannot open yet, such as Excel. A
+file with no readable text, and types it cannot open yet, such as Pages or older Excel files. A
 password-locked PDF stays unread until you add an unlocked copy.
 
 ## Privacy

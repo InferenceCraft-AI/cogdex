@@ -5,6 +5,7 @@ import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 const READABLE = [
   "pdf", "png", "jpg", "jpeg", "webp", "tif", "tiff", "heic", "heif",
   "doc", "docx", "rtf", "odt", "txt", "md", "markdown",
+  "xlsx", "csv", "tsv", "pptx", "eml", "html", "htm",
 ];
 
 export async function chooseDocuments(kind: "files" | "folder"): Promise<string[]> {

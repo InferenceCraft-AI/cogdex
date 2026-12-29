@@ -77,6 +77,7 @@ DATE REFERENCE (already calculated for you, do not do date maths yourself):
 ```
 
 `DD/MM/YYYY`, `MM/DD/YYYY`, `YYYY-MM-DD`, `15 JAN 2024`, and `March 4, 2001` are
-all recognised. Purely numeric dates are read day-first, and when the month-first
-reading is also a valid date both are shown so the model can pick using the rest
-of the document — useful when Indian and US paperwork sit in the same index.
+all recognised. A numeric date such as 03/12/2029 is read the way its own document
+writes dates: another date on the page that only works one way (24/12/2019) decides
+it, then the country the document is from. If the page gives no clue at all, the
+region set on the Mac decides, and the other reading is shown to the model as well.
