@@ -16,6 +16,9 @@ type Props = {
   pendingReviews: number;
   onAdd: (kind: "files" | "folder") => void;
   onOpenReviews: () => void;
+  /** The document in the preview panel, if any. */
+  previewing: string | null;
+  onPreview: (path: string) => void;
 };
 
 export function DocumentsView({
@@ -28,6 +31,8 @@ export function DocumentsView({
   pendingReviews,
   onAdd,
   onOpenReviews,
+  previewing,
+  onPreview,
 }: Props) {
   const [filter, setFilter] = useState("");
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -141,9 +146,12 @@ export function DocumentsView({
                 <li key={doc.path}>
                   <button
                     type="button"
-                    title={`Open ${doc.name}`}
-                    onClick={() => openOnMac(doc.path)}
-                    className="group flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-surface-container-high/60"
+                    title={doc.name}
+                    aria-expanded={previewing === doc.path}
+                    onClick={() => onPreview(doc.path)}
+                    className={`group flex w-full items-center gap-4 px-5 py-3 text-left ${
+                      previewing === doc.path ? "bg-primary-soft" : "hover:bg-surface-container-high/60"
+                    }`}
                   >
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">
                       {docTitle(doc.name)}
@@ -152,8 +160,8 @@ export function DocumentsView({
                       Added {addedDate(doc.indexed_at)}
                     </span>
                     <Icon
-                      name="open_in_new"
-                      className="text-[16px] text-on-surface-variant opacity-0 group-hover:opacity-100"
+                      name="chevron_right"
+                      className="text-[18px] text-on-surface-variant opacity-0 group-hover:opacity-100"
                     />
                   </button>
                 </li>

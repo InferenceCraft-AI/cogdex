@@ -2,7 +2,15 @@ import { ExpiryTimeline } from "../components/ExpiryTimeline";
 import type { ExpiryAlert } from "../types";
 import { CARD, PAGE } from "../ui";
 
-export function RemindersView({ alerts }: { alerts: ExpiryAlert[] }) {
+export function RemindersView({
+  alerts,
+  previewing,
+  onPreview,
+}: {
+  alerts: ExpiryAlert[];
+  previewing: string | null;
+  onPreview: (path: string) => void;
+}) {
   return (
     <div className={PAGE}>
       <header>
@@ -13,7 +21,7 @@ export function RemindersView({ alerts }: { alerts: ExpiryAlert[] }) {
         </p>
       </header>
       {alerts.length ? (
-        <ExpiryTimeline alerts={alerts} />
+        <ExpiryTimeline alerts={alerts} previewing={previewing} onPreview={onPreview} />
       ) : (
         <p className={`${CARD} p-8 text-center text-sm text-on-surface-variant`}>
           No expiry dates yet. Add a passport, licence or insurance card and its date appears here.

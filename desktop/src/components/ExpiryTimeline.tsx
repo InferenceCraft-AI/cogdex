@@ -1,4 +1,3 @@
-import { openOnMac } from "../files";
 import { niceDate, timeLeft } from "../labels";
 import type { ExpiryAlert } from "../types";
 import { CARD } from "../ui";
@@ -9,16 +8,21 @@ const PILL: Record<ExpiryAlert["status"], string> = {
   ok: "bg-surface-container-high text-on-surface-variant",
 };
 
-export function ExpiryRow({ alert }: { alert: ExpiryAlert }) {
+type Preview = { previewing: string | null; onPreview: (path: string) => void };
+
+export function ExpiryRow({ alert, previewing, onPreview }: { alert: ExpiryAlert } & Preview) {
   // "Document" says nothing a person does not already know.
   const kind = alert.kind === "Document" ? "" : `${alert.kind} · `;
   return (
     <li>
       <button
         type="button"
-        title="Open this document"
-        onClick={() => openOnMac(alert.path)}
-        className="flex w-full items-center justify-between gap-4 px-5 py-3 text-left hover:bg-surface-container-high/60"
+        title="Show this document"
+        aria-expanded={previewing === alert.path}
+        onClick={() => onPreview(alert.path)}
+        className={`flex w-full items-center justify-between gap-4 px-5 py-3 text-left ${
+          previewing === alert.path ? "bg-primary-soft" : "hover:bg-surface-container-high/60"
+        }`}
       >
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">{alert.name}</span>
@@ -42,7 +46,7 @@ const GROUPS: { id: ExpiryAlert["status"]; title: string }[] = [
   { id: "ok", title: "Later" },
 ];
 
-export function ExpiryTimeline({ alerts }: { alerts: ExpiryAlert[] }) {
+export function ExpiryTimeline({ alerts, ...preview }: { alerts: ExpiryAlert[] } & Preview) {
   return (
     <div className="flex flex-col gap-6">
       {GROUPS.map(({ id, title }) => {
@@ -54,7 +58,7 @@ export function ExpiryTimeline({ alerts }: { alerts: ExpiryAlert[] }) {
             <h2 className="mb-2 text-[15px] font-semibold">{title}</h2>
             <ul className={`${CARD} divide-y divide-outline-variant/50 overflow-hidden`}>
               {items.map((alert) => (
-                <ExpiryRow key={alert.path} alert={alert} />
+                <ExpiryRow key={alert.path} alert={alert} {...preview} />
               ))}
             </ul>
           </section>

@@ -2,7 +2,6 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { AddDocuments } from "../components/AddDocuments";
 import { ExpiryRow } from "../components/ExpiryTimeline";
 import { Icon } from "../components/Icon";
-import { openOnMac } from "../files";
 import { addedDate, docGroup, docTitle, plural } from "../labels";
 import { suggestions } from "../suggestions";
 import type { Library } from "../types";
@@ -19,6 +18,8 @@ type Props = {
   onAdd: (kind: "files" | "folder") => void;
   onOpenReviews: () => void;
   onNavigate: (view: "documents" | "people" | "reminders" | "settings") => void;
+  previewing: string | null;
+  onPreview: (path: string) => void;
 };
 
 function greeting() {
@@ -38,6 +39,8 @@ export function HomeView({
   onAdd,
   onOpenReviews,
   onNavigate,
+  previewing,
+  onPreview,
 }: Props) {
   const [question, setQuestion] = useState("");
   const { documents, facts, alerts, skipped } = library;
@@ -167,7 +170,7 @@ export function HomeView({
           {next.length ? (
             <ul className="divide-y divide-outline-variant/50">
               {next.map((alert) => (
-                <ExpiryRow key={alert.path} alert={alert} />
+                <ExpiryRow key={alert.path} alert={alert} previewing={previewing} onPreview={onPreview} />
               ))}
             </ul>
           ) : (
@@ -211,9 +214,12 @@ export function HomeView({
               <li key={doc.path}>
                 <button
                   type="button"
-                  title={`Open ${doc.name}`}
-                  onClick={() => openOnMac(doc.path)}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-surface-container-high"
+                  title={doc.name}
+                  aria-expanded={previewing === doc.path}
+                  onClick={() => onPreview(doc.path)}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left ${
+                    previewing === doc.path ? "bg-primary-soft" : "hover:bg-surface-container-high"
+                  }`}
                 >
                   <Icon name={docGroup(doc.name).icon} className="text-[20px] text-primary" />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{docTitle(doc.name)}</span>

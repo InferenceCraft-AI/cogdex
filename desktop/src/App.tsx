@@ -22,6 +22,7 @@ import {
 } from "./api";
 import { bellItems, clearSeen } from "./bell";
 import { Bell } from "./components/Bell";
+import { DocumentPreview } from "./components/DocumentPreview";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ReportIssue } from "./components/ReportIssue";
@@ -71,6 +72,7 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
   const [library, setLibrary] = useState<Library>(EMPTY);
   const [adding, setAdding] = useState(false);
   // The chat on screen. An answer can arrive after another one was opened.
@@ -426,6 +428,19 @@ export default function App() {
     window.scrollTo(0, 0);
   }, [view, showWizard]);
 
+  // Another page, or a document that has since been removed, closes the panel.
+  useEffect(() => setPreview(null), [view, showWizard]);
+  const previewing =
+    preview && library.documents.some((doc) => doc.path === preview) ? preview : null;
+  useEffect(() => {
+    if (!previewing || reviewOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreview(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewing, reviewOpen]);
+
   if (needsMove) return <MoveToApplications />;
 
   return (
@@ -456,7 +471,11 @@ export default function App() {
         onToast={showToast}
       />
 
-      <div className="min-h-screen pl-sidebar">
+      <div
+        className={`min-h-screen pl-sidebar ${
+          previewing ? "lg:pr-[calc((100vw-var(--spacing-sidebar))*0.46)]" : ""
+        }`}
+      >
         {!bootError && !showWizard && !!status && (
           <header className="sticky top-0 z-40 flex h-13 items-center justify-end bg-surface px-5">
             <Bell
@@ -511,6 +530,8 @@ export default function App() {
               onAdd={(kind) => void onAdd(kind)}
               onOpenReviews={() => setReviewOpen(true)}
               onNavigate={setView}
+              previewing={previewing}
+              onPreview={setPreview}
             />
           )}
           {!bootError && !showWizard && view === "home" && !status && (
@@ -544,13 +565,15 @@ export default function App() {
               pendingReviews={reviews.length}
               onAdd={(kind) => void onAdd(kind)}
               onOpenReviews={() => setReviewOpen(true)}
+              previewing={previewing}
+              onPreview={setPreview}
             />
           )}
           {!bootError && !showWizard && view === "people" && (
             <PeopleView facts={library.facts} onChanged={refreshStatus} onToast={showToast} />
           )}
           {!bootError && !showWizard && view === "reminders" && (
-            <RemindersView alerts={library.alerts} />
+            <RemindersView alerts={library.alerts} previewing={previewing} onPreview={setPreview} />
           )}
           {!bootError && !showWizard && view === "settings" && (
             <SettingsView
@@ -566,6 +589,12 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {previewing && (
+        <aside className="fixed inset-y-0 left-sidebar right-0 z-40 border-l border-outline-variant/50 lg:left-auto lg:w-[calc((100vw-var(--spacing-sidebar))*0.46)]">
+          <DocumentPreview path={previewing} onClose={() => setPreview(null)} />
+        </aside>
+      )}
 
       {reviewOpen && reviews.length > 0 && (
         <ReviewDialog

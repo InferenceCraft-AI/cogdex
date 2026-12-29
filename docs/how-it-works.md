@@ -17,7 +17,8 @@ contains them, so a small model cannot mislabel it. Nothing is cited when the
 answer isn't in your documents; Cogdex replies "I couldn't find that in your
 indexed documents."
 
-Choosing a source opens the document beside the answer. macOS draws PDFs, photos and
+Choosing a source opens the document beside the answer. Choosing one in Home, Documents or
+Expiry dates opens it beside the list. macOS draws PDFs, photos and
 scans as they look in Preview; other files are shown as text. Only documents already in
 Cogdex can be shown.
 
@@ -58,6 +59,8 @@ A scan often cuts off some of the `<` filler that ends each line. Such a line is
 decoded if the passport number and the birth date both pass their check digits.
 A first letter OCR dropped is put back from the number printed on the page, if all three
 check digits then pass.
+Without coded lines, and on visas, licences and I-797 notices, the details printed beside
+their labels are offered. A number that is unclear is left blank.
 
 A visa, an approval notice and a passport each have an expiry date, so the date in an
 answer about a passport, visa or driver's licence is checked against that kind of
