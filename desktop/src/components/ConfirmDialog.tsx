@@ -70,7 +70,7 @@ export function ConfirmDialog({ request, onClose }: Props) {
         className="w-full max-w-md overflow-hidden rounded-2xl border border-outline-variant/20 bg-surface-container shadow-2xl"
       >
         <div className="px-6 pb-4 pt-5">
-          <h3 id="confirm-title" className="text-lg font-semibold text-on-surface">
+          <h3 id="confirm-title" className="text-lg font-semibold text-on-surface [overflow-wrap:anywhere]">
             {request.title}
           </h3>
           <div className="mt-2 text-sm leading-relaxed text-on-surface-variant">

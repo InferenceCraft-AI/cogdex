@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   activateChat,
@@ -415,6 +415,9 @@ export default function App() {
   const folderNotice = status?.sync_paused ? (
     <FolderPaused syncDir={status.sync_dir} onResumed={refreshStatus} onToast={showToast} />
   ) : null;
+
+  // The window itself scrolls, so a new page would open as far down as the last one.
+  useLayoutEffect(() => window.scrollTo(0, 0), [view, showWizard]);
 
   if (needsMove) return <MoveToApplications />;
 
