@@ -307,7 +307,7 @@ export function ChatView({
               </button>
             </div>
             <div className="mt-2 text-center text-xs text-on-surface-variant">
-              Answers can be wrong. Check the original for anything important.
+              Cogdex uses AI and can make mistakes. Check important details in your documents.
             </div>
           </form>
         </div>

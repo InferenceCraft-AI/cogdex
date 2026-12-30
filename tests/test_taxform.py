@@ -162,3 +162,66 @@ def test_result_is_not_guessed() -> None:
     assert taxform.result_answer("what is Maya's tax return amount in our files", [REFUNDED]) is None
     assert taxform.result_answer("what is Maya tax return amount", [REFUNDED]) is None
     assert taxform.result_answer("do I owe any tax?", [{"source_path": "/x/c.pdf", "content": "tax"}]) is None
+
+
+JOINT = REFUNDED["content"] + (
+    "AVA RIVERA 987-65-4329\n"
+    + "MAYA ELENA RIVERA & SAM RIVERA 123-45-6789\nSCHEDULE\n" * 3
+)
+
+
+def test_a_named_persons_return_is_read_from_the_form() -> None:
+    documents = {"/x/a.pdf": JOINT, "/x/b.pdf": OWED["content"]}
+    expected = (
+        "The 2025 federal tax return for Maya Elena Rivera and Sam Rivera shows a refund of $1,250.",
+        "/x/a.pdf",
+    )
+    for question in (
+        "whats Maya's tax return ?",
+        "whats Maya's tax return amount ?",
+        "whats mayas tax refund",
+        "what is Sam's 2025 tax return amount?",
+        "what is Maya Rivera's tax refund for 2025?",
+    ):
+        assert taxform.named_result(question, documents) == expected, question
+
+
+def test_a_named_persons_return_is_not_guessed() -> None:
+    documents = {"/x/a.pdf": JOINT}
+    for question in (
+        "whats Ava's tax return?",  # a dependent, who did not file it
+        "whats Leo's tax return?",
+        "what is Maya's son's tax return amount?",
+        "whats Maya's 2024 tax return?",
+        "whats Maya's state tax return amount?",
+        "what is the date on Maya's tax return?",
+        "what is the status of Maya's tax return?",
+        "who prepared Maya's tax return?",
+        "what is a tax return?",
+    ):
+        assert taxform.named_result(question, documents) is None, question
+    two = {**documents, "/x/c.pdf": JOINT.replace("2025", "2024")}
+    assert taxform.named_result("whats Maya's tax return?", two) is None
+
+
+def test_other_totals_are_read_from_the_form() -> None:
+    body = JOINT.replace("\nTax refund", "\nTotal tax: $9,100\nTaxable income: $70,250\nTax refund", 1)
+    documents = {"/x/a.pdf": body}
+    of = "The 2025 federal tax return for Maya Elena Rivera and Sam Rivera shows "
+    for question, shown in {
+        "whats Maya's total tax for 2025": "total tax of $9,100.",
+        "what is Sam's taxable income on the 2025 tax return?": "taxable income of $70,250.",
+    }.items():
+        assert taxform.named_result(question, documents) == (of + shown, "/x/a.pdf"), question
+    mine = [{"source_path": "/x/a.pdf", "content": body}]
+    assert taxform.result_answer("What's my total tax?", mine) == (
+        "Your 2025 federal tax return shows total tax of $9,100.",
+        "/x/a.pdf",
+    )
+    for question in (
+        "what's my total tax on my hotel receipt?",
+        "what's my total tax for the car?",
+        "what's my AGI?",  # not printed on this return
+        "what's my total tax for 2024?",
+    ):
+        assert taxform.result_answer(question, mine) is None, question

@@ -547,6 +547,14 @@ def someone_elses_fact(
     return wrong
 
 
+def _prints(text: str, value: str) -> bool:
+    """Whether ``text`` has ``value``: "W1234 56789" however it is spaced, or a date in any form."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) and value in {d.isoformat() for d in plausible_dates(text)}:
+        return True
+    spaced = r"\s*".join(re.escape(char) for char in re.sub(r"\s+", "", value))
+    return bool(re.search(rf"(?<!\w){spaced}(?!\w)", text, re.IGNORECASE))
+
+
 def from_memory(answer: str, facts: list[dict], chunks: list[dict], question: str = "") -> bool:
     """True when the answer repeats a saved fact that no retrieved document holds.
 
@@ -559,6 +567,9 @@ def from_memory(answer: str, facts: list[dict], chunks: list[dict], question: st
         # "green" in "Ingrid's green card" came from the question, not from a memory.
         # A single letter, like "M" for sex, turns up in "I'm".
         if len(value) < 2 or _holds(question, value):
+            continue
+        # Whose document it is does not say where the figure came from.
+        if "name" in str(fact.get("predicate") or "") and not re.search(r"\bnames?\b|\bwho", question, re.I):
             continue
         if _holds(answer, value) and value.lower() not in documents:
             return True
@@ -947,6 +958,19 @@ class Agent:
                 "facts_used": [],
             }
 
+        tax_result = taxform.named_result(prompt_question, documents) or taxform.result_answer(
+            prompt_question, [{"source_path": p, "content": t} for p, t in documents.items()]
+        )
+        if tax_result:
+            reply, path = tax_result
+            return {
+                "question": question,
+                "answer": reply,
+                "citations": [Path(path).name],
+                "sources": self.semantic.chunks_for([path]),
+                "facts_used": [],
+            }
+
         # Scoped to the kind of insurance asked about, when it was one.
         in_scope = {c.get("source_path") for c in scoped} if scoped is not None else None
         labelled_reply = labelled.answer(
@@ -1125,6 +1149,9 @@ class Agent:
         table = self._partly_read_table(prompt_question, citations, chunks) if answered else None
         if table:
             answer, citations, note = SPREADSHEET_REPLY.format(name=table), [table], None
+        if answered and citations == [MEMORY_CITATION]:
+            citations, saved_pages = self._where_saved(prompt_question, answer, documents)
+            chunks = saved_pages or chunks
         if note and answered:
             answer = f"{answer}\n\n{note}"
         if _BARE_NO_ANSWER.match(answer):
@@ -1250,7 +1277,7 @@ class Agent:
         paths = [
             path
             for path, text in documents.items()
-            if value.casefold() in text.casefold().replace(" ", "")
+            if _prints(text, value)
             and not travel.is_travel_history(text)
             and (
                 not (holder := people._document_holder(path, text))
@@ -1261,12 +1288,37 @@ class Agent:
         if paths and not sources:
             sources = [{"source_path": path, "content": documents[path]} for path in paths]
         citations = [Path(path).name for path in paths] or [MEMORY_CITATION]
+        if not paths:
+            citations, sources = self._where_saved(question, reply, documents)
         return {
             "answer": reply,
             "citations": citations,
             "sources": sources,
             "facts_used": [],
         }
+
+    def _where_saved(
+        self, question: str, answer: str, documents: dict[str, str]
+    ) -> tuple[list[str], list[dict]]:
+        """The document a saved detail came from, if it still prints it.
+
+        "Saved memory" is left for what was typed in, or corrected by hand: a link to
+        a page that says something else would not back the answer up.
+        """
+        asked = set(re.findall(r"[a-z0-9]+", question.casefold().replace("license", "licence")))
+        best, found = 0, []
+        for (path, predicate), value in self.episodic.saved_from_documents().items():
+            text = documents.get(path)
+            if text is None or len(value) < 3 or not _prints(answer, value) or not _prints(text, value):
+                continue
+            score = len(asked & set(re.findall(r"[a-z0-9]+", predicate)))
+            if score > best:
+                best, found = score, []
+            if score == best and score and path not in found:
+                found.append(path)
+        if not found:
+            return [MEMORY_CITATION], []
+        return [Path(path).name for path in found], self.semantic.chunks_for(found)
 
     def _travel_answer(self, question: str, search_query: str, chunks: list[dict]) -> dict | None:
         """Answer a travel lookup straight from the I-94 record, as a table.

@@ -28,8 +28,7 @@ export function RemindersView({
         </p>
       )}
       <p className="text-xs text-on-surface-variant">
-        Cogdex reads these dates from your documents and can miss one. Check the original for
-        anything important.
+        Cogdex can misread or miss a date. Check important ones in your documents.
       </p>
     </div>
   );

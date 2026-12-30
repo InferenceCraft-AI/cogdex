@@ -945,6 +945,9 @@ def test_a_word_from_the_question_is_not_a_saved_memory() -> None:
     answer = "Ingrid's green card is valid until 11 April 2033."
     assert not from_memory(answer, facts, chunks, "How long is Ingrid's green card valid?")
     assert from_memory("It is green.", facts, chunks, "What is Marcus's favorite color?")
+    named = [{"subject": "Leo Rivera", "predicate": "full name", "object": "Leo Sam Rivera"}]
+    assert not from_memory("Leo Sam Rivera's refund is $1,250.", named, chunks, "What is Leo's refund?")
+    assert from_memory("It is Leo Sam Rivera.", named, chunks, "What is Leo's full name?")
 
 
 def test_the_users_becomes_the_person_asked_about() -> None:
@@ -1118,3 +1121,33 @@ def test_a_visa_number_does_not_answer_for_its_control_number() -> None:
     facts = [{"subject": "Leo James Rivera", "predicate": "visa number", "object": "K4410982"}]
     assert _memory_fact_answer("What is Leo's visa number?", facts)
     assert _memory_fact_answer("What is Leo's visa control number?", facts) is None
+
+
+HEALTH_CARD = {
+    "content": "AETNA\nHealth insurance member card\nID W1234 56789\nGRP: 868111-010-00002\n01 LEO RIVERA",
+    "source_path": "/x/Aetna_Insurance.pdf",
+}
+
+
+@pytest.mark.parametrize("saved", ["W1234 56789", "W123456789"])
+def test_a_saved_detail_links_to_the_document_that_prints_it(tmp_path, monkeypatch, saved) -> None:
+    agent = _agent(tmp_path, [HEALTH_CARD])
+    path = HEALTH_CARD["source_path"]
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: {path: HEALTH_CARD["content"]})
+    monkeypatch.setattr(agent.semantic, "documents_matching", lambda _match: {path: HEALTH_CARD["content"]})
+    monkeypatch.setattr(agent.semantic, "chunks_for", lambda *a, **k: [HEALTH_CARD])
+    monkeypatch.setattr(agent.inference, "generate", lambda *a, **k: f"The member ID is {saved}.")
+    agent.episodic.remember(Fact("Leo Rivera", "health insurance member id", saved, source_msg_id=f"doc:{path}"))
+    result = agent.ask("whats Leo's Health insurance member ID ?")
+    assert saved in result["answer"]
+    assert result["citations"] == ["Aetna_Insurance.pdf"]
+    # A page that says something else is not offered as the source.
+    assert agent._where_saved("Leo's member id", f"It is {saved}.", {path: "ID W9999 00000"}) == (["Saved memory"], [])
+
+
+def test_a_typed_in_detail_is_still_from_saved_details(tmp_path, monkeypatch) -> None:
+    agent = _agent(tmp_path, [HEALTH_CARD])
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: {HEALTH_CARD["source_path"]: HEALTH_CARD["content"]})
+    agent.episodic.remember(Fact("Leo Rivera", "locker number", "4471"))
+    result = agent.ask("whats Leo's locker number?")
+    assert "4471" in result["answer"] and result["citations"] == ["Saved memory"]
