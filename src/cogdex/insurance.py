@@ -6,6 +6,7 @@ in code, before the model sees any context.
 """
 
 import re
+from pathlib import Path
 
 from cogdex.expiry import _display_name
 
@@ -93,6 +94,27 @@ def requested_kinds(text: str) -> set[str]:
     return {kind for kind, pattern in _QUESTION.items() if pattern.search(text)}
 
 
+_INSURANCE_NUMBER = re.compile(
+    r"\binsurance(?:\s+card)?\s+(?:number\b|no\b\.?|num\b|id\b(?:\s+(?:number\b|no\b\.?))?|#)", re.IGNORECASE
+)
+
+
+def name_the_number(question: str) -> str:
+    """"Renters insurance number" is printed as "Policy Number", and a health card's as "ID".
+
+    Asked in the question's own words, a right answer was thrown away because no
+    "renters number" is printed anywhere, and a group number was let through.
+    """
+    kinds = requested_kinds(question)
+    if not kinds:
+        return question
+    if kinds <= set(_CARD_KINDS):
+        return _INSURANCE_NUMBER.sub("insurance member ID", question)
+    if kinds.isdisjoint(_CARD_KINDS):
+        return _INSURANCE_NUMBER.sub("insurance policy number", question)
+    return question
+
+
 def _only_a_membership(text: str) -> bool:
     """Whether a member ID is the only thing that makes this look like insurance."""
     rest = _HEALTH_CLUB.sub(" ", _MEMBER_ID.sub(" ", text))
@@ -134,10 +156,18 @@ def is_renters(text: str) -> bool:
     return bool(re.search(r"\brenters?\b", text, re.IGNORECASE))
 
 
+_NOT_A_POLICY = re.compile(r"\bFEDERAL TAX RETURN TOTALS\b|\bU\.?S\.? Individual Income Tax Return\b", re.IGNORECASE)
+# More than this and the names bury the question.
+_NAMED_CHOICES = 5
+
+
 def group_by_kind(documents: dict[str, str]) -> dict[str, list[str]]:
     """Map each insurance kind to the source paths of documents of that kind."""
     grouped: dict[str, list[str]] = {}
     for source, text in documents.items():
+        # A tax return has a page on health coverage, and an index names every card.
+        if _NOT_A_POLICY.search(text) or re.search(r"(?:^|[^a-z])index$", Path(source).stem, re.IGNORECASE):
+            continue
         kind = classify(text)
         if kind:
             grouped.setdefault(kind, []).append(source)
@@ -156,7 +186,10 @@ def _join(items: list[str], word: str = "or") -> str:
 
 
 def clarify(found: dict[str, list[str]]) -> str:
-    options = [_describe(kind, sources) for kind, sources in found.items()]
+    if sum(map(len, found.values())) > _NAMED_CHOICES:
+        options = [KIND_LABELS[kind] for kind in found]
+    else:
+        options = [_describe(kind, sources) for kind, sources in found.items()]
     return f"{CLARIFY_PREFIX}: {_join(options)}?"
 
 

@@ -151,3 +151,48 @@ def test_the_model_is_told_when_a_policy_ends_if_the_page_does_not_say_plainly(t
     # The number is read off the page, without the model.
     assert "HX445566" in agent.ask("What is my renters insurance policy number?")["answer"]
     assert len(prompts) == 1
+
+
+def test_an_insurance_number_is_asked_for_as_it_is_printed() -> None:
+    for asked, printed in {
+        "what is leo renter insurance number ?": "what is leo renter insurance policy number ?",
+        "car insurance no.": "car insurance policy number",
+        "Leo's health insurance number": "Leo's health insurance member ID",
+        "my dental insurance card ID number?": "my dental insurance member ID?",
+        "my insurance number": "my insurance number",
+        "health insurance group number": "health insurance group number",
+        "home insurance phone number": "home insurance phone number",
+        "my car and health insurance number": "my car and health insurance number",
+    }.items():
+        assert insurance.name_the_number(asked) == printed
+
+
+RENTERS = "Renters Insurance\nHO4\nNamed Insured: Leo Rivera\nPolicy Number: TXA445566\nPhone: 555-0100"
+
+
+def test_a_renters_number_does_not_depend_on_the_question_before(tmp_path) -> None:
+    agent, _ = _agent(tmp_path, {"/x/12 Renters Insurance.pdf": RENTERS})
+    agent.semantic.document_texts = lambda: {"/x/12 Renters Insurance.pdf": RENTERS}  # type: ignore[method-assign]
+    # The model had it right, and the check on its answer turned it down.
+    agent.inference.generate = lambda *_a, **_k: "Leo's renters policy number is TXA445566."  # type: ignore[method-assign]
+    before = [
+        {"role": "user", "content": "What is my insurance policy number?"},
+        {"role": "assistant", "content": "Which insurance do you mean: car or home?"},
+    ]
+    for history in ([], before):
+        result = agent.ask("what is leo renter insurance number ?", history=history)
+        assert "TXA445566" in result["answer"]
+        assert result["citations"] == ["12 Renters Insurance.pdf"]
+
+
+def test_a_tax_return_and_an_index_are_not_insurance() -> None:
+    returned = "2025 FEDERAL TAX RETURN TOTALS (Form 1040):\nTotal tax: $1\nHealth insurance policy number"
+    found = insurance.group_by_kind(
+        {"/x/tax.pdf": returned, "/x/00_INDEX.txt": HEALTH_CARD, "/x/Aetna.pdf": HEALTH_CARD}
+    )
+    assert found == {"health": ["/x/Aetna.pdf"]}
+
+
+def test_a_long_list_of_policies_is_asked_about_by_kind() -> None:
+    found = {"health": ["/x/a.pdf", "/x/b.pdf", "/x/c.pdf"], "car": ["/x/d.pdf", "/x/e.pdf"], "home": ["/x/f.pdf"]}
+    assert insurance.clarify(found) == "Which insurance do you mean: health, car, or home?"

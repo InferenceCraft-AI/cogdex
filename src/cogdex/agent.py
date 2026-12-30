@@ -1391,6 +1391,7 @@ _NAMES_A_DOCUMENT = re.compile(
 
 def expand_abbreviations(text: str) -> str:
     """Spell out "DL", which retrieval and the model otherwise treat as two letters."""
+    text = insurance.name_the_number(text)
     text = _DL.sub("driver's licence", text)
     # "What's Maya's DL?" is asking for its number.
     return _BARE_LICENCE.sub(r"\g<0> number", text)

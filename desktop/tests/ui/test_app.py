@@ -250,18 +250,10 @@ def run():
             check("confirm deletes the chat", backend.count("DELETE", "/chats/1") == 1)
             nav(page, "Ask")
             check("source is named", page.get_by_role("button", name="Maya Passport").is_visible())
-            more = page.get_by_role("group", name="Other questions to ask").get_by_role("button")
-            check("follow-ups offered", more.count() > 0)
-            check("question already asked is not offered",
-                  not any("passport expire" in text for text in more.all_inner_texts()))
+            check("no unrelated questions under an answer",
+                  page.get_by_role("group", name="Other questions to ask").count() == 0)
             icon = page.locator("aside nav button .material-symbols-outlined").first
             check("sidebar icons are small", icon.evaluate("e => getComputedStyle(e).fontSize") == "17px")
-            asked = more.first.inner_text()
-            more.first.click()
-            page.wait_for_timeout(400)
-            sent = [b for m, path, b in backend.calls if path == "/ask"]
-            check("follow-up is asked", len(sent) == 1 and json.loads(sent[0])["question"] == asked)
-            check("asked question is not offered again", asked not in more.all_inner_texts())
             page.close()
 
         def popovers_and_review():

@@ -37,12 +37,6 @@ function historyFromMessages(messages: Message[]): ChatTurn[] {
   return turns;
 }
 
-/** Typed and suggested questions differ in apostrophes and capitals. */
-function sameQuestion(a: string, b: string): boolean {
-  const plain = (text: string) => text.trim().toLowerCase().replace(/’/g, "'");
-  return plain(a) === plain(b);
-}
-
 type Props = {
   saved: SavedMessage[];
   /** A question typed on Home, handed over once. */
@@ -147,14 +141,6 @@ export function ChatView({
     }
   }
 
-  const last = messages[messages.length - 1];
-  const followUps =
-    !busy && last?.kind === "agent" && last.result
-      ? suggestions.filter(
-          (text) => !messages.some((m) => m.kind === "user" && sameQuestion(m.text, text)),
-        )
-      : [];
-
   return (
     <div className="relative flex h-[calc(100vh-3.25rem)] overflow-hidden">
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -258,20 +244,6 @@ export function ChatView({
                     </div>
                   </div>
                 ),
-              )}
-              {followUps.length > 0 && (
-                <div aria-label="Other questions to ask" role="group" className="flex flex-wrap gap-2 pl-11">
-                  {followUps.map((text) => (
-                    <button
-                      key={text}
-                      type="button"
-                      onClick={() => void send(text)}
-                      className="rounded-full border border-outline-variant px-3 py-1 text-[12.5px] text-on-surface-variant transition hover:border-primary hover:text-primary"
-                    >
-                      {text}
-                    </button>
-                  ))}
-                </div>
               )}
               <div ref={bottomRef} />
             </div>
