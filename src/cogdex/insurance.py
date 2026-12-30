@@ -94,6 +94,39 @@ def requested_kinds(text: str) -> set[str]:
     return {kind for kind, pattern in _QUESTION.items() if pattern.search(text)}
 
 
+_REPLY_FILLER = frozenset({
+    "a", "an", "the", "my", "mine", "our", "ours", "your", "his", "her", "hers", "their", "theirs",
+    "me", "us", "i", "im", "i'm", "i'd", "id", "i'll", "it", "its", "it's", "is", "was", "be",
+    "that", "that's", "thats", "this", "one", "ones", "card", "cards", "plan", "plans", "policy",
+    "policies", "insurance", "insurances", "kind", "type", "please", "pls", "yes", "yeah", "yep",
+    "ok", "okay", "no", "not", "sorry", "oh", "actually", "mean", "meant", "want", "wanted", "need",
+    "for", "of", "in", "on", "about", "and", "or", "both", "all", "any", "every", "each", "either",
+    "other", "them", "these", "those", "what", "what's", "whats", "how", "just", "only", "number",
+    "numbers", "no.", "don't", "dont", "know", "sure", "guess", "think", "would", "like", "give",
+    "show", "tell",
+})
+_OWN_TOPIC = re.compile(r"passports?|visas?|i-?94|i-?797|licen[cs]es?|tax(?:es)?|ssn|birthdays?", re.IGNORECASE)
+_WHO = re.compile(r"\bfor\s+[a-z]+\b|\b[a-z]+['\u2019]s\b", re.IGNORECASE)
+
+
+def answers_clarify(reply: str, asked: str = "") -> bool:
+    """Whether a reply to "Which insurance do you mean…?" picks one.
+
+    "Health", "the car one" and "Leo's dental card" do. "What's Leo's favorite
+    color?" and "my home address" are questions of their own, and folding them
+    into the insurance question asked about insurance all over again.
+    """
+    words = re.findall(r"[\w'.-]+", reply.replace("\u2019", "'"))
+    if len(words) == 1:
+        return not _OWN_TOPIC.fullmatch(words[0].strip("."))
+    rest = reply.replace("\u2019", "'")
+    for pattern in _QUESTION.values():
+        rest = pattern.sub(" ", rest)
+    rest = _WHO.sub(" ", rest).casefold()
+    known = _REPLY_FILLER | set(re.findall(r"[\w'-]+", asked.casefold().replace("\u2019", "'")))
+    return all(word.strip(".-'") in known for word in re.findall(r"[\w'.-]+", rest) if word.strip(".-'"))
+
+
 _INSURANCE_NUMBER = re.compile(
     r"\binsurance(?:\s+card)?\s+(?:number\b|no\b\.?|num\b|id\b(?:\s+(?:number\b|no\b\.?))?|#)", re.IGNORECASE
 )
@@ -113,6 +146,66 @@ def name_the_number(question: str) -> str:
     if kinds.isdisjoint(_CARD_KINDS):
         return _INSURANCE_NUMBER.sub("insurance policy number", question)
     return question
+
+
+_POLICY_NUMBER = re.compile(r"\bpolicy\s*(?:(?:numbers?|num|no|id)\b\.?|#)", re.IGNORECASE)
+_CARD_ID = re.compile(r"\b(?:member|subscriber|enrollee)\s*(?:id|number|no|#)|^\s*id\b", re.IGNORECASE | re.MULTILINE)
+MEMBER_ID_INSTEAD = "Your card shows a member ID instead of a policy number."
+
+
+def member_id_instead(question: str, documents: list[str]) -> str | None:
+    """The question asked for a member ID, when no card in scope prints a policy number."""
+    if not _POLICY_NUMBER.search(question):
+        return None
+    if any(classify(text) not in _CARD_KINDS for text in documents):
+        return None
+    cards = [text for text in documents if _CARD_ID.search(text)]
+    if not cards or any(_POLICY_NUMBER.search(text) for text in cards):
+        return None
+    return _POLICY_NUMBER.sub("member ID", question)
+
+
+_ASKS_MEMBER_ID = re.compile(r"\bmember\s*ids?\b", re.IGNORECASE)
+_READ_ID = re.compile(
+    r"^\s*(?:(?:member|subscriber|enrollee)\s*(?:id|number|no\b\.?|#)|id)\s*(?:number|no\b\.?)?[ \t:#]*"
+    r"(?P<id>[A-Z0-9-]*\d[A-Z0-9-]*(?: [A-Z0-9-]*\d[A-Z0-9-]*)*)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def member_ids(question: str, documents: dict[str, str]) -> tuple[str, list[str]] | None:
+    """Every card's member ID, when several people's cards fit and nobody was named.
+
+    "My" does not say whose card. The model gave up on three health cards, and
+    read Maya's dental ID out as "my" own.
+    """
+    instead = member_id_instead(question, list(documents.values()))
+    asked = instead or question
+    if not _ASKS_MEMBER_ID.search(asked) or any(p.search(question) for p in _BRAND.values()):
+        return None
+    if any(classify(text) not in _CARD_KINDS for text in documents.values()):
+        return None
+    rest = _ASKS_MEMBER_ID.sub(" ", asked)
+    for pattern in _QUESTION.values():
+        rest = pattern.sub(" ", rest)
+    words = re.findall(r"[\w'-]+", rest.casefold().replace("\u2019", "'"))
+    # A name, a date or anything else narrows it down: not a plain "what's my ID".
+    if not set(words) <= _REPLY_FILLER | {"are", "find", "can", "you", "get"}:
+        return None
+    cards = {source: text for source, text in documents.items() if _CARD_ID.search(text)}
+    read = {source: {m["id"] for m in _READ_ID.finditer(text)} for source, text in cards.items()}
+    # One that cannot be read must not go missing from the list without a word.
+    if len(cards) < 2 or any(len(ids) != 1 for ids in read.values()):
+        return None
+    if len(set.union(*read.values())) < 2:
+        return None
+    lead = (
+        "These cards show a member ID instead of a policy number:"
+        if instead
+        else "More than one card shows a member ID:"
+    )
+    lines = [f"- {_display_name(source)}: {next(iter(ids))}" for source, ids in read.items()]
+    return "\n".join([lead, "", *lines]), list(read)
 
 
 def _only_a_membership(text: str) -> bool:
@@ -161,12 +254,17 @@ _NOT_A_POLICY = re.compile(r"\bFEDERAL TAX RETURN TOTALS\b|\bU\.?S\.? Individual
 _NAMED_CHOICES = 5
 
 
+def is_not_a_policy(text: str) -> bool:
+    """A whole tax return. The pieces of one that mention insurance do not say so."""
+    return bool(_NOT_A_POLICY.search(text))
+
+
 def group_by_kind(documents: dict[str, str]) -> dict[str, list[str]]:
     """Map each insurance kind to the source paths of documents of that kind."""
     grouped: dict[str, list[str]] = {}
     for source, text in documents.items():
         # A tax return has a page on health coverage, and an index names every card.
-        if _NOT_A_POLICY.search(text) or re.search(r"(?:^|[^a-z])index$", Path(source).stem, re.IGNORECASE):
+        if is_not_a_policy(text) or re.search(r"(?:^|[^a-z])index$", Path(source).stem, re.IGNORECASE):
             continue
         kind = classify(text)
         if kind:

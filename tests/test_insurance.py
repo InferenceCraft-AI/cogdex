@@ -93,7 +93,7 @@ def test_reply_to_the_clarification_answers_the_original_question(tmp_path) -> N
 
     assert result["answer"] == "W4815 16234"
     assert result["citations"] == ["Aetna_Insurance.pdf"]
-    assert "insurance number" in prompts[0]
+    assert "insurance member ID" in prompts[0]
     assert CAR_POLICY not in prompts[0]
 
 
@@ -196,3 +196,108 @@ def test_a_tax_return_and_an_index_are_not_insurance() -> None:
 def test_a_long_list_of_policies_is_asked_about_by_kind() -> None:
     found = {"health": ["/x/a.pdf", "/x/b.pdf", "/x/c.pdf"], "car": ["/x/d.pdf", "/x/e.pdf"], "home": ["/x/f.pdf"]}
     assert insurance.clarify(found) == "Which insurance do you mean: health, car, or home?"
+
+
+def test_a_new_question_after_the_clarification_is_not_about_insurance(tmp_path) -> None:
+    agent, _ = _agent(tmp_path, {"/x/Aetna_Insurance.pdf": HEALTH_CARD, "/x/Geico.pdf": CAR_POLICY})
+    searched: list[str] = []
+    agent.semantic.search = lambda query: searched.append(query) or []  # type: ignore[method-assign]
+    agent.inference.generate = lambda *_a, **_k: "I do not know."  # type: ignore[method-assign]
+    history = [
+        {"role": "user", "content": "What is my insurance policy number?"},
+        {"role": "assistant", "content": "Which insurance do you mean: health or car?"},
+    ]
+    assert agent.ask("Whats Leo\u2019s fav color ?", history=history)["answer"] == NOT_FOUND_REPLY
+    assert searched and "insurance" not in searched[0]
+    # A chat that was already stuck gets out as well.
+    history += [{"role": "user", "content": "Whats Leo's fav color ?"}, history[1]]
+    assert agent.ask("Whats Leo's fav color ?", history=history)["answer"] == NOT_FOUND_REPLY
+
+
+def test_the_original_question_survives_being_asked_which_twice(tmp_path) -> None:
+    agent, _ = _agent(tmp_path, {"/x/Aetna_Insurance.pdf": HEALTH_CARD, "/x/Geico.pdf": CAR_POLICY})
+    which = {"role": "assistant", "content": "Which insurance do you mean: health or car?"}
+    history = [{"role": "user", "content": "whats my insurance number"}, which]
+    assert agent.ask("mine", history=history)["answer"].startswith(insurance.CLARIFY_PREFIX)
+    history += [{"role": "user", "content": "mine"}, which]
+    assert agent.ask("health", history=history)["answer"] == "W4815 16234"
+
+
+def test_which_replies_pick_an_insurance() -> None:
+    asked = "What is my insurance policy number?"
+    for reply in (
+        "health", "the car one", "Leo's dental card", "home insurance please", "I mean the health one",
+        "car for Leo", "Aetna", "what about dental?", "renters", "mine", "all of them", "both", "pet",
+        "health policy number", "I don't know", "Leo\u2019s", "car.",
+    ):
+        assert insurance.answers_clarify(reply, asked), reply
+    for question in (
+        "Whats Leo's fav color ?", "my home address", "What is my car payment?", "passport", "passport number",
+        "When does my license expire?", "Who is Leo's doctor?", "How much rent do I pay?",
+        "What is Leo's home address?", "when is my eye exam",
+    ):
+        assert not insurance.answers_clarify(question, asked), question
+
+
+def test_a_health_card_without_a_policy_number_gives_its_member_id_and_says_so(tmp_path) -> None:
+    agent, _ = _agent(tmp_path, {"/x/Aetna_Insurance.pdf": HEALTH_CARD, "/x/Geico.pdf": CAR_POLICY})
+    asked = "What is my insurance policy number?"
+    history = [{"role": "user", "content": asked}, {"role": "assistant", "content": agent.ask(asked)["answer"]}]
+    result = agent.ask("health", history=history)
+    assert result["answer"] == f"{insurance.MEMBER_ID_INSTEAD}\n\nW4815 16234"
+    assert result["question"] == "health"
+    assert result["citations"] == ["Aetna_Insurance.pdf"]
+
+    agent.inference.generate = lambda *_a, **_k: "I do not know."  # type: ignore[method-assign]
+    assert agent.ask("What is my health insurance policy number?")["answer"] == NOT_FOUND_REPLY
+
+
+def test_a_printed_policy_number_is_never_swapped_for_a_member_id() -> None:
+    asked = "my health insurance policy number"
+    assert insurance.member_id_instead(asked, [HEALTH_CARD]) == "my health insurance member ID"
+    assert insurance.member_id_instead(asked, [HEALTH_CARD + "\nPolicy No. 99812"]) is None
+    assert insurance.member_id_instead("my insurance policy number", [HEALTH_CARD, CAR_POLICY]) is None
+    assert insurance.member_id_instead("my health insurance group number", [HEALTH_CARD]) is None
+
+
+LEO_CARD = "NORTHWIND HEALTH\nHealth insurance card\nMember: Leo Rivera\nMember ID: NWH551200\nGroup number: 4410"
+
+
+def test_several_health_cards_are_listed_and_none_is_called_yours(tmp_path) -> None:
+    documents = {"/x/Aetna_Insurance.pdf": HEALTH_CARD, "/x/Health_Card_Leo.txt": LEO_CARD, "/x/Geico.pdf": CAR_POLICY}
+    agent, prompts = _agent(tmp_path, documents)
+    for asked, lead in {
+        "What is my insurance policy number?": "These cards show a member ID instead of a policy number:",
+        "whats my insurance number": "More than one card shows a member ID:",
+    }.items():
+        which = {"role": "assistant", "content": agent.ask(asked)["answer"]}
+        result = agent.ask("health", history=[{"role": "user", "content": asked}, which])
+        assert result["answer"] == f"{lead}\n\n- Aetna Insurance: W4815 16234\n- Health Card Leo: NWH551200"
+        assert result["citations"] == ["Aetna_Insurance.pdf", "Health_Card_Leo.txt"]
+    assert prompts == []
+
+
+def test_member_ids_are_listed_only_when_nothing_narrows_it_down() -> None:
+    cards = {"/x/Aetna.pdf": HEALTH_CARD, "/x/Leo.txt": LEO_CARD}
+    assert insurance.member_ids("What\u2019s my health insurance member ID?", cards)
+    for asked in (
+        "Leo's health insurance member ID", "health insurance member ID for Leo", "my Aetna insurance member ID",
+        "my health insurance group number", "when does my health insurance member ID change?",
+    ):
+        assert insurance.member_ids(asked, cards) is None, asked
+    assert insurance.member_ids("my health insurance member ID", {"/x/Leo.txt": LEO_CARD}) is None
+    unread = {**cards, "/x/Scan.pdf": "Health insurance\nMember ID\nGroup number: 1"}
+    assert insurance.member_ids("my health insurance member ID", unread) is None
+
+
+def test_a_long_document_does_not_push_the_cards_out(tmp_path) -> None:
+    """The pieces of a tax return that mention insurance never name the form."""
+    returned = "2025 FEDERAL TAX RETURN TOTALS (Form 1040):\nTotal tax: $1"
+    mentions = "Self-employed health insurance deduction"
+    booklet = "Health insurance plan booklet\n" + "Covered services\n" * 200
+    agent, _ = _agent(tmp_path, {"/x/tax.pdf": mentions, "/x/Booklet.pdf": booklet, "/x/Aetna.pdf": HEALTH_CARD})
+    agent.semantic.document_texts = lambda: {  # type: ignore[method-assign]
+        "/x/tax.pdf": f"{returned}\n{mentions}", "/x/Booklet.pdf": booklet, "/x/Aetna.pdf": HEALTH_CARD,
+    }
+    _, chunks, _ = agent._insurance_scope("my health insurance member ID")
+    assert [c["source_path"] for c in chunks] == ["/x/Aetna.pdf", "/x/Booklet.pdf"]

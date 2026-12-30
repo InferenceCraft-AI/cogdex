@@ -593,6 +593,18 @@ def _history_without_failed_lookups(
     return cleaned
 
 
+def _without_unanswered_clarify(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Drop the closing "Which insurance do you mean…?" turns and what led to them."""
+    kept = list(history)
+    while kept and kept[-1]["role"] == "assistant" and kept[-1]["content"].startswith(
+        insurance.CLARIFY_PREFIX
+    ):
+        kept.pop()
+        if kept and kept[-1]["role"] == "user":
+            kept.pop()
+    return kept
+
+
 _HOW_LONG_VALID = re.compile(r"\bhow long\b.*\b(?:valid|good|last)\b", re.IGNORECASE)
 _COMPARES_ROWS = re.compile(
     r"\b(?:largest|biggest|highest|lowest|smallest|cheapest|most|least|fewest|longest|shortest|"
@@ -832,8 +844,23 @@ class Agent:
         last_reply = next(
             (m["content"] for m in reversed(turns) if m.get("role") == "assistant"), ""
         )
+        moved_on = False
         if last_reply.startswith(insurance.CLARIFY_PREFIX):
-            prompt_question = _with_prior_question(question, turns)
+            # Asked twice, the message just before is "mine", not the question.
+            original = next(
+                (
+                    m["content"]
+                    for m in reversed(turns)
+                    if m["role"] == "user" and insurance.asks_about_insurance(m["content"])
+                ),
+                "",
+            )
+            if insurance.answers_clarify(question, original):
+                prompt_question = insurance.name_the_number(
+                    f"{original}\n{question}" if original else _with_prior_question(question, turns)
+                )
+            else:
+                moved_on = True
         if last_reply.startswith(people.CLARIFY_PREFIX) or last_reply.startswith(
             people.WHOSE_PREFIX
         ):
@@ -907,12 +934,43 @@ class Agent:
                 "facts_used": [],
             }
 
+        if scoped:
+            by_source: dict[str, list[str]] = {}
+            for chunk in scoped:
+                by_source.setdefault(chunk["source_path"], []).append(chunk["content"])
+            cards = {source: "\n".join(parts) for source, parts in by_source.items()}
+            listed = insurance.member_ids(prompt_question, cards)
+            if listed:
+                reply, paths = listed
+                return {
+                    "question": question,
+                    "answer": reply,
+                    "citations": [Path(path).name for path in paths],
+                    "sources": self.semantic.chunks_for(paths),
+                    "facts_used": [],
+                }
+            reworded = insurance.member_id_instead(prompt_question, list(cards.values()))
+            if reworded:
+                result = self.ask(
+                    reworded,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    history=_without_unanswered_clarify(turns),
+                )
+                # Say so only over a number that was read, not over "not found".
+                if result["citations"] and re.search(r"\d", result["answer"]):
+                    result["answer"] = f"{insurance.MEMBER_ID_INSTEAD}\n\n{result['answer']}"
+                return {**result, "question": question}
+
         documents = self.semantic.document_texts()
         prompt_question = people.name_the_spouse(prompt_question, documents)
         memory_subjects = [f["subject"] for f in self.episodic.recall()]
         known = people.known_given_names(documents) | people.memory_subjects_as_names(memory_subjects)
         if not people_resolved:
             prompt_question = about_the_same_person(prompt_question, turns, known)
+        if moved_on:
+            # The insurance question was dropped, so it must not steer this one.
+            turns = _without_unanswered_clarify(turns)
         name_check = people.clarify_or_unknown(
             prompt_question,
             documents,
@@ -1361,8 +1419,13 @@ class Agent:
         if not insurance.asks_about_insurance(text):
             return None, None, None
 
+        whole = self.semantic.document_texts()
         found = insurance.group_by_kind(
-            self.semantic.documents_matching(insurance.FTS_CANDIDATES)
+            {
+                source: pieces
+                for source, pieces in self.semantic.documents_matching(insurance.FTS_CANDIDATES).items()
+                if not insurance.is_not_a_policy(whole.get(source, ""))
+            }
         )
         wanted = insurance.requested_kinds(text)
         note = None
@@ -1377,6 +1440,8 @@ class Agent:
         sources = [source for kind in found if kind in wanted for source in found[kind]]
         if not sources:
             return insurance.not_found(wanted, found), None, None
+        # Only so many pieces fit. One long document first left no room for the cards.
+        sources.sort(key=lambda source: len(whole.get(source, "")))
         return None, self.semantic.chunks_for(sources), note
 
 
