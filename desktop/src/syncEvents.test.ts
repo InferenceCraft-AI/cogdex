@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedPaths, describeSyncEvents } from "./syncEvents.ts";
+import { changedPaths, describeSyncEvents, readyToAnnounce } from "./syncEvents.ts";
 import type { SyncEvent } from "./types.ts";
 
 function event(id: number, kind: SyncEvent["kind"], name: string, reason?: string): SyncEvent {
@@ -26,4 +26,12 @@ test("a skipped file has nothing to review", () => {
     [...changedPaths([event(1, "skipped", "A.pdf"), event(2, "updated", "B.pdf")])],
     ["/sync/B.pdf"],
   );
+});
+
+test("files read one after another are announced together", () => {
+  assert.equal(readyToAnnounce(2, 1, 0), false);
+  assert.equal(readyToAnnounce(1, 0, 4_000), false); // the last one just arrived
+  assert.equal(readyToAnnounce(0, 1, 8_000), false);
+  assert.equal(readyToAnnounce(0, 0, 8_000), true);
+  assert.equal(readyToAnnounce(5, 300, 60_000), true); // a long import still says something
 });

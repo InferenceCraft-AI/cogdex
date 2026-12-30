@@ -62,6 +62,11 @@ _FILENAME_NOT_A_NAME = frozenset({
     "electric", "water", "health", "dental", "vision", "ssn", "wages", "notice",
     "approval", "petition", "details", "record", "records", "scan", "photo",
     "mock", "library", "label", "kind", "note", "fictional",
+    "img", "image", "dsc", "pxl", "screenshot", "copy", "doc", "document", "file", "page", "front", "back",
+    "new", "old", "final", "signed", "auto", "car", "home", "bank", "credit", "green", "global", "medicare",
+    "cable", "utility", "internet", "phone", "offer", "letter", "hotel", "boarding", "pass", "labs", "lab",
+    "vaccines", "diploma", "jury", "property", "health", "birth", "cert", "certificate", "marriage",
+    "naturalization", "uscis", "ead", "pasaporte", "passeport", "reisepass", "licencia", "statements",
 })
 
 

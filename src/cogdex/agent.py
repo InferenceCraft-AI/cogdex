@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, labelled, office, people, places, taxform, travel
+from cogdex import accounts, addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, labelled, office, people, places, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -616,6 +616,7 @@ _ASKS_WHEN_IT_ENDS = re.compile(
     r"still (?:active|current|good|in force))\b",
     re.IGNORECASE,
 )
+_BORN_WHERE = re.compile(r"^\W*where (?:was|were|is) (.+?) born\b", re.IGNORECASE)
 _ASKS_BIRTHPLACE = re.compile(r"\bwhere (?:was|were|is)\b.*\bborn\b|\bplace of birth\b", re.IGNORECASE)
 _LENGTH = re.compile(r"\b(\d{1,2}) years?(?:,| and)? (\d{1,2}) months?\b", re.IGNORECASE)
 
@@ -966,6 +967,12 @@ class Agent:
         prompt_question = people.name_the_spouse(prompt_question, documents)
         memory_subjects = [f["subject"] for f in self.episodic.recall()]
         known = people.known_given_names(documents) | people.memory_subjects_as_names(memory_subjects)
+        # "Baos passport", "Lukass passport". Other names are recognised as they are.
+        prompt_question = re.sub(
+            r"\b([A-Za-z]{3}|[A-Za-z]{2,}s)s\b(?!['\u2019])",
+            lambda m: f"{m[1]}'s" if m[1].casefold() in known and m[0].casefold() not in known else m[0],
+            prompt_question,
+        )
         if not people_resolved:
             prompt_question = about_the_same_person(prompt_question, turns, known)
         if moved_on:
@@ -1001,6 +1008,17 @@ class Agent:
         if remembered:
             return {"question": question, **remembered}
 
+        account = accounts.answer(prompt_question, documents, known)
+        if account:
+            reply, paths = account
+            return {
+                "question": question,
+                "answer": reply,
+                "citations": [Path(path).name for path in paths],
+                "sources": self.semantic.chunks_for(paths),
+                "facts_used": [],
+            }
+
         read = addresses.answer(prompt_question, documents) or admission.answer(
             prompt_question, documents
         )
@@ -1032,7 +1050,7 @@ class Agent:
         # Scoped to the kind of insurance asked about, when it was one.
         in_scope = {c.get("source_path") for c in scoped} if scoped is not None else None
         labelled_reply = labelled.answer(
-            prompt_question,
+            _BORN_WHERE.sub(r"What is \1 place of birth", prompt_question),
             {p: t for p, t in documents.items() if in_scope is None or p in in_scope},
             known,
             self.episodic.saved_from_documents(),
@@ -1098,6 +1116,8 @@ class Agent:
             max_tokens=max_tokens,
             temperature=temperature,
         )
+        # "Ximena was born in Puebla.\n\nI do not know the name of the hospital."
+        answer = re.sub(r"(?<=\S)\n+I do not know\b[^\n]*\s*$", "", answer.rstrip())
         answer = _name_the_owner(_without_opener(_without_working(answer)), prompt_question)
         answered = not _NO_ANSWER.search(answer.lower()) and not addresses.is_not_one(
             prompt_question, answer
@@ -1185,6 +1205,13 @@ class Agent:
             )
         ):
             # A passport number labeled as a Social Security number is not that number.
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        if answered and accounts.not_that_form(prompt_question, citations, documents):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        elif answered and accounts.from_another_company(prompt_question, citations, documents, known):
+            if turns:
+                # Repeated from an earlier answer. Asked fresh, it reads the right page.
+                return self.ask(question, max_tokens=max_tokens, temperature=temperature)
             answer, citations, note = NOT_FOUND_REPLY, [], None
         if answered and answer != NOT_FOUND_REPLY:
             checked = iddates.check(
@@ -1275,6 +1302,8 @@ class Agent:
                 sources.append(travel.summarize(text))
         sources += [c["content"] for c in chunks if not c.get("source_path")]
         if places.is_another_place(question, answer, sources):
+            return None
+        if amounts.is_a_plain_number(answer, sources) or amounts.is_another_code(question, sources):
             return None
         answer = amounts.corrected(question, answer, sources)
         if answer is not None:
@@ -1508,6 +1537,8 @@ def _as_if_mine(question: str, known: set[str]) -> str:
         or _SEVERAL.search(question)
         or people.is_relation_question(question)
         or known & set(person_tokens(question))
+        # Somebody was named, only nobody on file: "Desmond's licence number".
+        or re.search(r"\b(?!(?:what|that|who|it|here|there|driver)['\u2019]?s)[a-z]{3,}['\u2019]s\b", question[: asks.start()], re.IGNORECASE)
     ):
         return question
     return f"my {asks['kind']} number"

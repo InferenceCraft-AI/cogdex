@@ -165,6 +165,10 @@ def _policy_number(text: str) -> str | None:
     """
     labels = list(_POLICY_LABEL.finditer(text))
     for label in labels:
+        # "RWC 4182077": the letters belong to it.
+        spaced = re.match(r"[^\S\n]*([A-Z]{2,5} \d{5,12})(?![\w-])", text[label.end() :])
+        if spaced:
+            return spaced[1]
         beside = _POLICY_TOKEN.match(text[label.end() :].lstrip())
         if beside and _is_policy_id(beside[0]):
             return beside[0]

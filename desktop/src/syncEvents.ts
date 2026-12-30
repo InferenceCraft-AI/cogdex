@@ -40,3 +40,13 @@ export function describeSyncEvents(events: SyncEvent[]): string {
 export function changedPaths(events: SyncEvent[]): Set<string> {
   return new Set(events.filter((e) => e.kind === "added" || e.kind === "updated").map((e) => e.path));
 }
+
+const LONGEST_WAIT_MS = 60_000;
+
+/**
+ * Whether to announce the changes gathered so far. Three files dropped together are
+ * read one after another, so telling right away said "Added 2 files".
+ */
+export function readyToAnnounce(newEvents: number, stillReading: number, waitedMs: number): boolean {
+  return (newEvents === 0 && stillReading === 0) || waitedMs >= LONGEST_WAIT_MS;
+}

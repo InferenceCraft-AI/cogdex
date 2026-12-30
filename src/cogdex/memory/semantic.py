@@ -13,6 +13,7 @@ from sqlite_vec import serialize_float32
 from cogdex import office, pdfform, scan, taxform
 from cogdex.config import Settings, get_settings
 from cogdex.inference.ollama import OllamaError
+from cogdex.cards import correct_scan
 from cogdex.mrz import prepend_summary
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,13 @@ def filename_first_name(source: str | None) -> str | None:
         if len(token) >= 3 and token.casefold() not in _FILENAME_KIND:
             return token.upper()
     return None
+
+
+# What only the person's own ID settles. A wedding record's date is not a birthday.
+_ASKS_FOR_ID = re.compile(
+    r"\bpassport|\bdriver'?s?\b|\blicen[cs]e|\bvisa\b|\bbirthday|\bdate of birth|\bdob\b|\bborn\b|\bhow old\b|\bage\b",
+    re.IGNORECASE,
+)
 
 
 def identity_score(content: str, tokens: list[str], source: str | None = None) -> int:
@@ -698,7 +706,7 @@ class SemanticMemory:
         }
         for bad, good in replacements.items():
             text = text.replace(bad, good)
-        return text
+        return correct_scan(text)
 
     def ingest_file(self, path: Path, *, reread: bool = False) -> int:
         """Index one file. ``reread`` indexes it again even if its text is unchanged.
@@ -909,12 +917,45 @@ class SemanticMemory:
         # is named after the subject, so the words of the question that are not
         # anyone's name pull it back in. The words decide, not a list of
         # document types.
+        # A pay stub or a phone bill prints the name too, without being an ID. Left
+        # out, "Maya's vacation days" was looked up in Maya's passport.
+        primary = self._with_papers_naming(query, tokens, primary, k)
         subject = self._subject_chunks(query, k, covered=primary)
         if subject:
             seen = {_chunk_key(chunk) for chunk in subject}
             rest = [chunk for chunk in primary if _chunk_key(chunk) not in seen]
             return (subject + rest)[:k]
         return primary[:k]
+
+    def _with_papers_naming(
+        self, query: str, tokens: list[str], primary: list[dict], k: int
+    ) -> list[dict]:
+        """``primary``, and the best passages of other papers that print the person's name."""
+        if _ASKS_FOR_ID.search(query):
+            return primary
+        names = [
+            token for token in tokens
+            if any(identity_score(c["content"], [token], c.get("source_path")) >= _IDENTITY_PRIMARY for c in primary)
+        ]
+        own = {chunk.get("source_path") for chunk in primary}
+        naming: dict[str, str] = {}
+        for token in names:
+            for row in self._rows_for_word(token):
+                path = row["source_path"]
+                # Somebody else's passport names a parent or a spouse. It is not theirs.
+                if path and path not in own and path not in naming:
+                    first = self.chunks_for([path], limit=1)
+                    naming[path] = f"{Path(path).name}\n{first[0]['content'] if first else ''}"
+        papers = {path for path, head in naming.items() if not _ID_DOCUMENT.search(head)}
+        if not papers:
+            return primary
+        ranked = self._fuse([self._by_vector(query, 60), self._by_keyword(query, 60)], 60)
+        others = [chunk for chunk in ranked if chunk.get("source_path") in papers][: k // 2]
+        wanted = {_chunk_key(chunk) for chunk in others}
+        # In the order the question matches them, so an ID still leads for its own fields.
+        rank = {_chunk_key(chunk): at for at, chunk in enumerate(ranked)}
+        keep = [c for c in primary if _chunk_key(c) not in wanted][: k - len(others)]
+        return sorted([*keep, *others], key=lambda c: rank.get(_chunk_key(c), len(ranked)))
 
     def likeliest_documents(self, query: str, hits: list[dict], limit: int = 3) -> list[str]:
         """Files to read on their own when the usual passages held no answer.

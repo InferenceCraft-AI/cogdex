@@ -54,6 +54,8 @@ window.Notification = { permission: 'denied', requestPermission: async () => 'de
 class Backend:
     def __init__(self, state):
         self.state, self.calls = state, []
+        # What the next checks of the folder find: (new files, still being read).
+        self.arriving = []
 
     def __call__(self, route):
         request = route.request
@@ -77,6 +79,12 @@ class Backend:
             return route.fulfill(status=500, json={"detail": "The download stopped."})
         if method == "DELETE":
             return route.fulfill(json={"deleted": 1})
+        sync = {"events": [], "latest_id": 1}
+        if path == "/sync/events" and self.arriving:
+            names, pending = self.arriving.pop(0)
+            sync = {"latest_id": 9, "pending": pending, "events": [
+                {"id": 2, "kind": "added", "path": f"/sync/{n}", "name": n, "facts_removed": 0,
+                 "created_at": ""} for n in names]}
         body = {
             "/setup/status": status,
             "/documents": {"documents": [] if empty else DOCS},
@@ -84,7 +92,7 @@ class Backend:
             "/alerts": {"alerts": [] if empty else ALERTS, "attention": 0},
             "/sync/skipped": {"files": []},
             "/reviews": {"reviews": [] if empty else [REVIEW]},
-            "/sync/events": {"events": [], "latest_id": 1},
+            "/sync/events": sync,
             "/chat": chat,
             "/chats": chat if method == "POST" else chats,
             "/chats/1/activate": chat,
@@ -315,6 +323,15 @@ def run():
             check("dropped file is added", len(sent) == 1 and "Bill.pdf" in sent[0])
             page.close()
 
+        def files_arriving_together():
+            page, backend = open_app()
+            backend.arriving = [(["Electric.pdf", "City.pdf"], 1), (["Internet.pdf"], 0)]
+            page.wait_for_timeout(4500)
+            check("not announced while one is still being read", page.get_by_text("Added 2 files").count() == 0)
+            page.get_by_text("Added 3 files").wait_for(timeout=10000)
+            check("three files are announced as three", True)
+            page.close()
+
         def edge_states():
             for theme in ("light", "dark"):
                 page, _ = open_app(theme, state="empty")
@@ -335,7 +352,8 @@ def run():
             page.close()
 
         for scene in (screens, history_and_shortcuts, filters, saved_details, chats_and_asking,
-                      popovers_and_review, faces, drag_and_drop, edge_states):
+                      popovers_and_review, faces, drag_and_drop,
+                      files_arriving_together, edge_states):
             scenario(scene.__name__, scene)
         check(f"no console errors {errors[:3]}", not errors)
         browser.close()

@@ -26,8 +26,8 @@ def _name_label(words: str) -> re.Pattern[str]:
 
 _FULL_NAME = _name_label(r"(?:full[^\S\n]+)?name(?:[^\S\n]+of[^\S\n]+holder)?")
 # A scan can read "Name" as "Neme" or "Narne".
-_SURNAME = _name_label(r"sur(?:n[a-z]me|narne)|last[^\S\n]+name|family[^\S\n]+name")
-_GIVEN = _name_label(r"given[^\S\n]+(?:n[a-z]mes?|narnes?)|first[^\S\n]+names?")
+_SURNAME = _name_label(r"sur(?:n[a-z]me|narne)|last[^\S\n]*/[^\S\n]*surname|last[^\S\n]+name|family[^\S\n]+name")
+_GIVEN = _name_label(r"given[^\S\n]+(?:n[a-z]mes?|narnes?)|first[^\S\n]+(?:\(given\)[^\S\n]*)?names?")
 _BENEFICIARY = _name_label(r"beneficiary(?:[^\S\n]+A\d{3}[^\S\n]?\d{3}[^\S\n]?\d{3})?")
 _NATIONALITY = _name_label(r"nationality")
 
@@ -41,7 +41,7 @@ _LABEL_WORDS = re.compile(
     re.IGNORECASE,
 )
 
-_PASSPORT_NUMBER = re.compile(r"\bpassport[^\S\n]*(?:number|no\b\.?|#)", re.IGNORECASE)
+_PASSPORT_NUMBER = re.compile(r"\bpassport[^\S\n]*(?:number|no\b\.?|n[°º]|#)", re.IGNORECASE)
 _LICENCE_NUMBER = re.compile(
     r"\b(?:(?:driver'?s?[^\S\n]+)?licen[cs]e[^\S\n]*(?:number|no\b\.?|#)|DLN?\b(?:[^\S\n]*(?:number|no\b\.?|#))?)",
     re.IGNORECASE,
@@ -224,7 +224,8 @@ def details(kind: str, text: str, expires: date | None) -> list[tuple[str, str |
         ]
     elif kind == "licence":
         shape = r"(?=(?:[A-Z-]*\d){5})[A-Z0-9][A-Z0-9-]{4,18}[A-Z0-9]"
-        found.append(("licence number", _number(_LICENCE_NUMBER, shape, text)))
+        read = re.search(r"^Licence number: ([^\n]+)$", text, re.MULTILINE)
+        found.append(("licence number", read[1] if read else _number(_LICENCE_NUMBER, shape, text)))
     elif kind == "visa":
         found += [
             ("visa type", _visa_type(text)),

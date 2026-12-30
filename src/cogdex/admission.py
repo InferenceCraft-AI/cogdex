@@ -28,7 +28,7 @@ _WRITING = re.compile(r"\b(?:draft|write|email|letter|explain|mean|means|differe
 _NUMBER = re.compile(r"\b(?:number|no|num|#)(?:\b|$)", re.IGNORECASE)
 
 _RECORD = re.compile(
-    r"\bI-?94(?:[^\S\n]*(?:#|number|no\b\.?)|\)[^\S\n]*(?:record[^\S\n]*)?number)[^\S\n]*:?\s*"
+    r"\bI-?94(?:[^\S\n]*(?:record[^\S\n]*)?(?:#|number|no\b\.?)|\)[^\S\n]*(?:record[^\S\n]*)?number)[^\S\n]*:?\s*"
     r"(\d{9}[^\S\n]?[A-Z]\d|\d{11})\b",
     re.IGNORECASE,
 )

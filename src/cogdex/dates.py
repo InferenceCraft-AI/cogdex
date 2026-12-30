@@ -19,7 +19,9 @@ for _i in range(1, 13):
     _MONTHS[calendar.month_name[_i].lower()] = _i
     _MONTHS[calendar.month_abbr[_i].lower()] = _i
 
-_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+_ISO = re.compile(r"\b(\d{4})([-/.])(\d{1,2})\2(\d{1,2})\b")
+# "2028 March 31", as an I-94 prints it.
+_YEAR_MONTH_DAY = re.compile(r"\b(\d{4})\s+([A-Za-z]{3,9})\s+(\d{1,2})\b(?!\s*,?\s*\d{4})")
 _NUMERIC = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\b")
 _DAY_MONTH = re.compile(r"\b(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s/-]+(\d{4})\b")
 _MONTH_DAY = re.compile(r"\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b")
@@ -56,6 +58,7 @@ _DAY_FIRST_DOCUMENT = re.compile(
     r"\bNationality\W+(?i:Indian)\b|"
     rf"\b(?i:{_INDIAN_STATE})\b|"
     r"\bUnited Kingdom\b|\bUNITED KINGDOM\b|\bAustralia\b|\bAUSTRALIA\b|"
+    r"\bMEXICANOS\b|\bDEUTSCHLAND\b|\bFRAN[CÇ]AISE\b|\bBRASIL\b|\bVI[EỆ]T NAM\b|\bNIGERIA\b|\bESPA[NÑ]A\b|"
     r"[\u00a3\u20ac]|\b\d{1,2}\.\d{1,2}\.\d{4}\b"
 )
 # The US and its territories. Nearly everywhere else writes the day first.
@@ -104,7 +107,13 @@ def _scan(text: str) -> list[tuple[int, int, ResolvedDate]]:
     found: list[tuple[int, int, ResolvedDate]] = []
 
     for m in _ISO.finditer(text):
-        parsed = _build(int(m[1]), int(m[2]), int(m[3]))
+        parsed = _build(int(m[1]), int(m[3]), int(m[4]))
+        if parsed:
+            found.append((m.start(), m.end(), ResolvedDate(m[0], parsed)))
+
+    for m in _YEAR_MONTH_DAY.finditer(text):
+        month = _MONTHS.get(m[2].lower())
+        parsed = _build(int(m[1]), month, int(m[3])) if month else None
         if parsed:
             found.append((m.start(), m.end(), ResolvedDate(m[0], parsed)))
 

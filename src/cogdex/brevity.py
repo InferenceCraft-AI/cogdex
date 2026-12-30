@@ -66,6 +66,13 @@ def shortened(question: str, answer: str) -> str:
             break
         prose += _sentences(line)
 
+    # "Esteban became a citizen in 2018. His former nationality was Peru.": the words of
+    # the question say which sentence answers it.
+    asked = {word for word in re.findall(r"[^\W\d_]{5,}", question.casefold())}
+
+    def about(sentence: str) -> int:
+        return sum(word in sentence.casefold() for word in asked)
+
     kept: list[str] = []
     answered = False
     yes_no = bool(prose and _YES_NO.match(prose[0]))
@@ -79,6 +86,8 @@ def shortened(question: str, answer: str) -> str:
             answered = adds
         elif _CONCLUDES.match(sentence):
             continue
+        elif adds and about(sentence) > max(map(about, kept)):
+            kept.append(sentence)
         elif yes_no and adds and len(kept) == 1 or _BELONGS.search(sentence):
             kept.append(_FACT_LABEL.sub("", sentence))
     # "Here are the details:" or no fact at all: the answer is further down.

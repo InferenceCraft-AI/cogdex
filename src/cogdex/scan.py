@@ -31,7 +31,15 @@ class Line:
 # are not amounts: cards print those under a label more often than beside it.
 _AMOUNT = re.compile(
     r"[-+(]?\s*(?:[$€£₹¥]|(?:Rp|Rs|USD|EUR|GBP|IDR)\b\.?)?\s*[-+]?"
-    r"(?:\d{1,3}(?:[ ,.]\s?\d{3})+(?:[.,]\d{1,2})?|\d+[.,]\d{1,2}|\d{1,4})\s*(?:[)%xX]|EUR|€)?",
+    r"(?:\d{1,3}(?:[ ,.]\s?\d{3})+(?:[.,]\d{1,2})?|\d+[.,]\d{1,2}|\d{1,4})\s*(?:[)%xX]|EUR|€|"
+    # A lab result, a meter reading, days off: "24 ng/mL", "1,142 kWh", "62.5 hours".
+    r"[a-zµ]{1,5}/[a-z]{1,4}|kWh|mg|mcg|ml|hours?|hrs?|days?|gallons|therms|miles|lbs?|kg|mmHg|bpm)?",
+    re.IGNORECASE,
+)
+# The normal range printed after a lab result: "<100 (High)", "30-100".
+_RANGE = re.compile(
+    r"(?:[<>≤≥]\s*\d{1,4}(?:\.\d+)?|\d{1,4}(?:\.\d+)?\s*[-–]\s*\d{1,4}(?:\.\d+)?)"
+    r"\s*(?:\((?:high|low|normal|h|l)\))?",
     re.IGNORECASE,
 )
 _WORD = re.compile(r"[^\W\d_]{2,}")
@@ -49,14 +57,8 @@ def _is_label(text: str) -> bool:
     return text.endswith(":") and len(text) <= _LONGEST_LABEL and bool(_WORD.search(text))
 
 
-def join_rows(lines: list[Line]) -> list[str]:
-    """The text of each line, with values moved up beside the label on their row."""
-    plain = [line.text for line in lines]
-    long_enough = [line for line in lines if len(line.text) >= 4]
-    if len(lines) < 2 or not long_enough:
-        return plain
-    # A photo is rarely straight. Turn every position so that text runs level.
-    tilt = median(math.atan2(line.y1 - line.y0, line.x1 - line.x0) for line in long_enough)
+def _followers(lines: list[Line], tilt: float) -> dict[int, int]:
+    """Which line each value belongs beside, on a page turned by ``tilt``."""
     cos, sin = math.cos(-tilt), math.sin(-tilt)
 
     def turned(x: float, y: float) -> tuple[float, float]:
@@ -84,7 +86,9 @@ def join_rows(lines: list[Line]) -> list[str]:
         if neighbour is None or neighbour in follows.values():
             continue
         before = lines[neighbour].text
-        if _is_amount(line.text):
+        if _RANGE.fullmatch(line.text.strip()) and _is_amount(before):
+            joins = True
+        elif _is_amount(line.text):
             joins = _is_amount(before) or bool(_WORD.search(before))
         else:
             joins = (
@@ -93,6 +97,25 @@ def join_rows(lines: list[Line]) -> list[str]:
             )
         if joins:
             follows[index] = neighbour
+    return follows
+
+
+def join_rows(lines: list[Line]) -> list[str]:
+    """The text of each line, with values moved up beside the label on their row."""
+    plain = [line.text for line in lines]
+    long_enough = [line for line in lines if len(line.text) >= 4]
+    if len(lines) < 2 or not long_enough:
+        return plain
+    # A photo is rarely straight. Turn every position so that text runs level.
+    angles = [math.atan2(line.y1 - line.y0, line.x1 - line.x0) for line in long_enough]
+    follows = _followers(lines, median(angles))
+    # On a page turned by a degree or two, Vision calls many of the lines level. The
+    # others then show the real tilt, if more values find their label that way.
+    turned = [angle for angle in angles if angle]
+    if len(turned) >= 3 and len(turned) < len(angles):
+        again = _followers(lines, median(turned))
+        if len(again) > len(follows):
+            follows = again
     after = {neighbour: index for index, neighbour in follows.items()}
 
     rows = []

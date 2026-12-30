@@ -29,7 +29,7 @@ import { ReportIssue } from "./components/ReportIssue";
 import { MoveToApplications } from "./components/MoveToApplications";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { deliverDueNotices, notifyIfInBackground } from "./notifications";
-import { changedPaths, describeSyncEvents } from "./syncEvents";
+import { changedPaths, describeSyncEvents, readyToAnnounce } from "./syncEvents";
 import { FolderPaused } from "./components/FolderPaused";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
@@ -48,6 +48,7 @@ import type {
   Review,
   SavedMessage,
   SetupStatus,
+  SyncEvent,
 } from "./types";
 import { ChatView } from "./views/ChatView";
 import { DocumentsView } from "./views/DocumentsView";
@@ -236,6 +237,21 @@ export default function App() {
       showToast(unseen.splice(0).join(" · "));
     };
     window.addEventListener("focus", showUnseen);
+    // Changes seen but not announced yet, while more files are still being read.
+    let gathered: SyncEvent[] = [];
+    let since = 0;
+    const announce = () => {
+      const events = gathered;
+      gathered = [];
+      localStorage.setItem(KEY, String(after));
+      const message = describeSyncEvents(events);
+      if (document.hasFocus()) {
+        showToast(message, events.some((e) => e.kind === "skipped") ? "bad" : "ok");
+      } else {
+        unseen.push(message);
+        void notifyIfInBackground(message);
+      }
+    };
 
     async function poll() {
       if (running || stopped) return;
@@ -244,17 +260,14 @@ export default function App() {
         const { events, latest_id, pending, skipped } = await fetchSyncEvents(after);
         setSyncPending(pending ?? 0);
         setSyncSkipped(skipped ?? 0);
+        if (stopped) return;
         after = latest_id;
-        localStorage.setItem(KEY, String(latest_id));
-        if (!events.length || stopped) return;
+        if (events.length && !gathered.length) since = Date.now();
+        gathered.push(...events);
+        if (!gathered.length) localStorage.setItem(KEY, String(latest_id));
+        else if (readyToAnnounce(events.length, pending ?? 0, Date.now() - since)) announce();
+        if (!events.length) return;
 
-        const message = describeSyncEvents(events);
-        if (document.hasFocus()) {
-          showToast(message, events.some((e) => e.kind === "skipped") ? "bad" : "ok");
-        } else {
-          unseen.push(message);
-          void notifyIfInBackground(message);
-        }
         await refreshStatus();
         const changed = changedPaths(events);
         if ((await fetchReviews()).some((review) => changed.has(review.path))) {

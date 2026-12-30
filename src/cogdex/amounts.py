@@ -141,3 +141,27 @@ def in_printed_currency(question: str, answer: str, pages: Iterable[str]) -> str
         right = next(iter(printed)) if len(printed) == 1 else ""
         answer = re.sub(rf"{re.escape(sign)}\s?(?=\d)", right, answer)
     return answer
+
+
+def is_a_plain_number(answer: str, pages: Iterable[str]) -> bool:
+    """Whether "$9,999" was made out of a code: "RxPCN 9999" has no dollar sign or comma."""
+    text = "\n".join(pages)
+    printed = {_value(amount[0]) for amount in _AMOUNT.finditer(text)}
+    for amount in re.findall(r"[$€£₹]\s?(\d[\d,]*)(?!\.?\d)", answer):
+        digits = amount.replace(",", "")
+        if len(digits) >= 4 and _value(amount) not in printed and re.search(rf"(?<!\d){digits}(?!\d)", text):
+            return True
+    return False
+
+
+_CODE = re.compile(
+    r"\b(garage|gate|pool|alarm|safe|locker|lockbox|building|elevator|mailbox|bike|shed)\s+"
+    r"(?:\w+\s+)?(?:code|pin|password|combination)\b",
+    re.IGNORECASE,
+)
+
+
+def is_another_code(question: str, pages: Iterable[str]) -> bool:
+    """Whether the garage code was asked for and no page mentions a garage."""
+    asked = _CODE.search(question)
+    return bool(asked) and not re.search(rf"\b{asked[1]}", "\n".join(pages), re.IGNORECASE)

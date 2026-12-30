@@ -18,11 +18,14 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import pairwise
 
+from cogdex import cards
+
 LINE_LENGTH = 44
 _LINE = re.compile(r"^[A-Z0-9<]{44}$")
 # A scan often loses or adds some of the "<" filler that ends each line. Everything
 # worth reading is in the first 28 characters of the second.
-_NAME_LINE = re.compile(r"^P[A-Z<][A-Z]{3}[A-Z0-9<]{20,45}$")
+# Germany's code is "D<<".
+_NAME_LINE = re.compile(r"^P[A-Z<][A-Z][A-Z<]{2}[A-Z0-9<]{20,45}$")
 _LOOSE_LINE = re.compile(r"^[A-Z0-9<]{28,48}$")
 
 # Two-digit years are ambiguous. A birth year cannot be in the future, and
@@ -93,7 +96,8 @@ def _split_names(line: str) -> tuple[str, str]:
 
 def _candidate_lines(text: str) -> list[tuple[str, str]]:
     """Consecutive pairs of MRZ-shaped lines."""
-    lines = [line.replace(" ", "").upper() for line in text.splitlines()]
+    # A scan can take the leading "P" for a rouble sign, and "<" for a quotation mark.
+    lines = [re.sub(r"^\u20bd(?=<)", "P", line.replace(" ", "").replace("\u00ab", "<")).upper() for line in text.splitlines()]
     lines = [line for line in lines if line]
     return [
         (first, second)
@@ -138,6 +142,9 @@ def parse(text: str, today: date | None = None) -> Passport | None:
         if not _verified(number_field, second[9]):
             continue
 
+        if second[20:21].isdigit() and _verified(second[13:19], second[19]) and _verified(second[20:26], second[26]):
+            # The scan lost the letter for the sex, so all after it moved up by one.
+            second = f"{second[:20]}<{second[20:]}"
         birth_field, expiry_field = second[13:19], second[21:27]
         # On a line of the wrong length, a character may be missing from the middle.
         # The birth date's own check digit shows that nothing has shifted.
@@ -194,5 +201,8 @@ def prepend_summary(text: str, today: date | None = None) -> str:
     """
     passport = parse(text, today)
     if passport is None:
-        return text
-    return f"{summary_block(passport)}\n\n{text}"
+        card = cards.details(text)
+        return f"{card}\n\n{text}" if card else text
+    extras = cards.passport_extras(text, passport.birth_date, passport.expiry_date)
+    block = "\n".join([summary_block(passport), *(f"{label}: {value}" for label, value in extras)])
+    return f"{block}\n\n{text}"
