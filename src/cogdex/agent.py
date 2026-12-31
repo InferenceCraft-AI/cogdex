@@ -1009,6 +1009,18 @@ class Agent:
             return {"question": question, **remembered}
 
         account = accounts.answer(prompt_question, documents, known)
+        asks_when_due = False
+        if not account and scoped is None:
+            account = accounts.bill(prompt_question, documents, known)
+            if account and account[0] is None:
+                # Not read in code. The model answers, seeing only that company's bills.
+                scoped = [
+                    passage
+                    for path in account[1][:3]
+                    for passage in self.semantic.best_passages(expand_abbreviations(prompt_question), path)
+                ] or None
+                account = None
+                asks_when_due = bool(re.search(r"\bwhen\b|\bdate\b", prompt_question, re.IGNORECASE))
         if account:
             reply, paths = account
             return {
@@ -1206,7 +1218,9 @@ class Agent:
         ):
             # A passport number labeled as a Social Security number is not that number.
             answer, citations, note = NOT_FOUND_REPLY, [], None
-        if answered and accounts.not_that_form(prompt_question, citations, documents):
+        if answered and asks_when_due and accounts.is_the_bill_date(answer, [c["content"] for c in chunks]):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        elif answered and accounts.not_that_form(prompt_question, citations, documents):
             answer, citations, note = NOT_FOUND_REPLY, [], None
         elif answered and accounts.from_another_company(prompt_question, citations, documents, known):
             if turns:

@@ -1,4 +1,4 @@
-"""Read an account number off the bill of the company that was named.
+"""Read an account number, amount or due date off the bill of the company that was named.
 
 Three bills all say "Account Number". Asked for the city's straight after the electric
 company's, the model repeated the electric company's number from its own last answer.
@@ -6,9 +6,11 @@ Which company a bill is from is settled here, in code, before any number is give
 """
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from cogdex import people as names
+from cogdex.dates import dates_in
 from cogdex.expiry import _display_name
 
 _ASKS = re.compile(r"\b(?:account|acct)\s*(?:numbers?|nos?\b\.?|num|id|#)", re.IGNORECASE)
@@ -119,9 +121,11 @@ def _printed(text: str) -> str | None:
     return next(iter(found.values())) if len(found) == 1 else None
 
 
-def answer(question: str, documents: dict[str, str], known: set[str]) -> tuple[str, list[str]] | None:
-    """The account number and the files it is in, or None to leave it to the model."""
-    if not _ASKS.search(question) or _RELATION.search(question):
+def _bills_of(
+    question: str, documents: dict[str, str], known: set[str]
+) -> tuple[set[str], set[str], dict[str, str], dict[str, str]] | None:
+    """Who and what was asked about, the company's bills, and those naming the person."""
+    if _RELATION.search(question):
         return None
     people, company, service = _split(question, known)
     if not company:
@@ -135,26 +139,127 @@ def answer(question: str, documents: dict[str, str], known: set[str]) -> tuple[s
         and _is_from(company, path, text)
     }
     bills = {p: text for p, text in sent.items() if all(_names(text, name, documents) for name in people)}
+    return people, service, sent, bills
+
+
+def _of_the_service(values: dict[str, str], bills: dict[str, str], service: set[str]) -> dict[str, str]:
+    """Only the internet bill when "internet" was asked and the company sent two kinds."""
+    return {p: v for p, v in values.items() if all(_has(f"{p}\n{bills[p]}", word) for word in service)} or values
+
+
+def answer(question: str, documents: dict[str, str], known: set[str]) -> tuple[str, list[str]] | None:
+    """The account number and the files it is in, or None to leave it to the model."""
+    found = _bills_of(question, documents, known) if _ASKS.search(question) else None
+    if not found:
+        return None
+    people, service, sent, bills = found
     if not bills:
-        return _not_in_their_name(people, sent)
+        return _not_in_their_name(people, sent, _printed, "account number")
     numbers = {path: value for path, text in bills.items() if (value := _printed(text))}
     if len(_distinct(numbers)) > 1:
-        narrowed = {p: v for p, v in numbers.items() if all(_has(f"{p}\n{bills[p]}", word) for word in service)}
-        numbers = narrowed or numbers
+        numbers = _of_the_service(numbers, bills, service)
     if not numbers:
         return None
     if len(_distinct(numbers)) == 1:
         return f"The account number is **{next(iter(numbers.values()))}**.", list(numbers)
+    return _listed("More than one document shows an account number:", numbers, bills), list(numbers)
+
+
+def _listed(heading: str, values: dict[str, str], bills: dict[str, str]) -> str:
     lines = [
         f"- {_display_name(path)}{f' ({holder})' if (holder := _holder(bills[path])) else ''}: {value}"
-        for path, value in numbers.items()
+        for path, value in values.items()
     ]
-    return "\n".join(["More than one document shows an account number:", "", *lines]), list(numbers)
+    return "\n".join([heading, "", *lines])
 
 
-def _not_in_their_name(people: set[str], sent: dict[str, str]) -> tuple[str, list[str]] | None:
+_DAY = (
+    r"(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}(?:,? \d{4})?"
+    r"|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:,? \d{4})?"
+    r"|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2})(?![\w/])"
+)
+_DUE_ON = re.compile(
+    rf"(?<!past )(?<!previous )\bdue(?:[ \t]+(?:date|by|on))?[ \t]*:?[ \t]*(?P<value>{_DAY})", re.IGNORECASE
+)
+# On AutoPay a bill may print only the day the money is taken.
+_TAKEN_ON = re.compile(
+    rf"\b(?:draft(?:ed)?|withdrawn|charged|debited|auto ?pay(?:ment)?(?: date)?)(?:[ \t]+on)?[ \t]*:?[ \t]*(?P<value>{_DAY})",
+    re.IGNORECASE,
+)
+_ISSUED_ON = re.compile(
+    rf"\b(?:bill(?:ing)?|statement|invoice|issued?)(?:[ \t]+date)?[ \t]*:?[ \t]*(?P<value>{_DAY})", re.IGNORECASE
+)
+_AMOUNT_DUE = re.compile(
+    r"^(?!.*\b(?:previous|past|last|after|late|minimum|if)\b).*?\b(?:amount|balance|payment|total)[ \t]+(?:now[ \t]+)?due\b"
+    r"[^\n$\d]{0,30}(?P<value>\$[ \t]?\d[\d,]*\.\d{2})(?!\d)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_ASKS_WHEN = re.compile(r"\b(?:when|date|day)\b", re.IGNORECASE)
+_ASKS_HOW_MUCH = re.compile(r"\b(?:how much|amount|total|balance)\b", re.IGNORECASE)
+_ABOUT_A_BILL = re.compile(r"\b(?:bills?|statements?|invoices?|owed?|due|balance)\b", re.IGNORECASE)
+_BILL_WORDS = re.compile(
+    r"\b(?:when|date|day|due|by|how|much|amount|total|balance|owed?|do|does|bills|statements|invoices|current)\b",
+    re.IGNORECASE,
+)
+
+
+def _one(pattern: re.Pattern[str], text: str) -> str | None:
+    """The value a bill prints beside a label, or None when it prints none or several."""
+    found = {re.sub(r"\W", "", m["value"]).casefold(): m["value"] for m in pattern.finditer(text)}
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def bill(question: str, documents: dict[str, str], known: set[str]) -> tuple[str | None, list[str]] | None:
+    """What a named company's bill comes to, or when it is due, and the bills to read.
+
+    Shown pieces of three bills, the model gave the city's due date and the electric
+    company's amount for the cable bill. No reply means the model should answer, from
+    these bills alone. None means no company was named, or it sent nothing.
+    """
+    when, how_much = bool(_ASKS_WHEN.search(question)), bool(_ASKS_HOW_MUCH.search(question))
+    if when == how_much or not _ABOUT_A_BILL.search(question) or when and not re.search(r"\bdue\b", question, re.IGNORECASE):
+        return None
+    # A word that is neither the company nor asking stays, and no bill is "from" it:
+    # "the late fee on my cable bill" is not answered here.
+    found = _bills_of(_BILL_WORDS.sub(" ", question), documents, known)
+    if not found or not found[2]:
+        return None
+    people, service, sent, bills = found
+
+    def read(text: str) -> str | None:
+        return _one(_DUE_ON if when else _AMOUNT_DUE, text)
+
+    label = "due date" if when else "amount due"
+    if not bills:
+        return _not_in_their_name(people, sent, read, label)
+    bills = _of_the_service(bills, bills, service)
+    values = {path: read(text) for path, text in bills.items()}
+    if not all(values.values()):
+        taken = {path: _one(_TAKEN_ON, text) for path, text in bills.items()}
+        if when and len(bills) == 1 and not any(values.values()) and all(taken.values()):
+            path, day = next(iter(taken.items()))
+            return f"This bill doesn't print a due date. It says the payment will be taken on **{day}**.", [path]
+        return None, list(bills)
+    if len(_distinct(values)) == 1:
+        return f"The {label} is **{next(iter(values.values()))}**.", list(values)
+    return _listed(f"More than one bill shows {'a due date' if when else 'an amount due'}:", values, bills), list(values)
+
+
+def is_the_bill_date(answer: str, pages: list[str]) -> bool:
+    """Whether the day given as due is only the day the bill was made."""
+    text = "\n".join(pages)
+    given = {day for value in re.findall(_DAY, answer, re.IGNORECASE) for day in dates_in(value)}
+    printed = [(m.start(), day) for m in re.finditer(_DAY, text, re.IGNORECASE) for day in dates_in(m[0])]
+    issued = {m.start("value") for m in _ISSUED_ON.finditer(text)}
+    places = [start for start, day in printed if day in given]
+    return bool(places) and all(start in issued for start in places)
+
+
+def _not_in_their_name(
+    people: set[str], sent: dict[str, str], read: Callable[[str], str | None], label: str
+) -> tuple[str, list[str]] | None:
     """The company's bills when none names the person asked about, saying so."""
-    numbers = {path: value for path, text in sent.items() if (value := _printed(text))}
+    numbers = {path: value for path, text in sent.items() if (value := read(text))}
     # One in somebody else's name is given only when there is nothing better.
     unnamed = {path: value for path, value in numbers.items() if not _holder(sent[path])}
     numbers = unnamed or numbers
@@ -165,7 +270,7 @@ def _not_in_their_name(people: set[str], sent: dict[str, str]) -> tuple[str, lis
     for path, value in numbers.items():
         holder = _holder(sent[path])
         whose = f"is in the name of {holder} and shows" if holder else "shows"
-        lines.append(f"- {_display_name(path)} {whose} account number {value}")
+        lines.append(f"- {_display_name(path)} {whose} {label} {value}")
     if unnamed:
         lines += ["", "Check whose it is before you use it."]
     return "\n".join(lines), list(numbers)

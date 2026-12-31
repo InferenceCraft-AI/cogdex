@@ -135,3 +135,55 @@ def test_an_initial_or_a_joint_account_still_counts_as_theirs() -> None:
         )
     stranger = {"/x/bill.txt": "ACME\nAccount holder: L. Okafor\nAccount number: 11223344"}
     assert "in the name of L. Okafor" in accounts.answer("Leo's Acme account number", passport | stranger, KNOWN)[0]
+
+
+BILLS = {
+    "/x/cable.pdf": "Please send payment to:\nBRIGHTLINE\nLEO JAMES RIVERA\nAmount Due $64.10\nDue by Jan 08\n"
+    "Past due balance $12.00 is charged 30 days after the due date\nVisit Brightline.net/support",
+    "/x/citybill.pdf": "millbrooktexas.gov Amount Due $81.20\nAccount Name: LEO RIVERA Bill Date: 12/18/2026\n"
+    "Due Date: January 20, 2027\nPrevious Amount Due $77.00\nTotal Amount Due by Due Date $81.20",
+    "/x/pec.pdf": "Pinewood Electric Cooperative\nBill Date 12/16/2026\nAutoPay Amount - DO NOT PAY $143.55\n"
+    "Credit Card Draft on 01/02/2027\nMember Name: Leo Rivera",
+}
+
+
+def test_each_bill_gives_its_own_amount_and_due_date() -> None:
+    known = KNOWN | {"pec", "cable"}
+    for asked, value, file in (
+        ("when is leos brightline bill due?", "Jan 08", "cable.pdf"),
+        ("how much is leos brightline bill?", "$64.10", "cable.pdf"),
+        ("What is the due date on my Millbrook bill?", "January 20, 2027", "citybill.pdf"),
+        ("how much do I owe Millbrook", "$81.20", "citybill.pdf"),
+    ):
+        reply, files = accounts.bill(asked, BILLS, known)
+        assert f"**{value}**" in reply, asked
+        assert files == [f"/x/{file}"]
+    # No due date is printed, and the bill's own date is not one.
+    reply, files = accounts.bill("when is leos pec bill due?", BILLS, known)
+    assert "doesn't print a due date" in reply and "**01/02/2027**" in reply
+    # Its amount has another label, so the model reads that bill and no other.
+    assert accounts.bill("how much is my pec bill?", BILLS, known) == (None, ["/x/pec.pdf"])
+
+
+def test_bills_in_two_names_say_whose_each_is() -> None:
+    sams = {"/x/Internet_Bill.txt": "BRIGHTLINE\nAccount holder: Sam Rivera\nAmount due: $80.00\nDue: 9 Dec 2026"}
+    reply, files = accounts.bill("when is my brightline bill due?", BILLS | sams, KNOWN)
+    assert "Internet Bill (Sam Rivera): 9 Dec 2026" in reply and "cable: Jan 08" in reply and len(files) == 2
+    assert "**Jan 08**" in accounts.bill("when is leos brightline bill due?", BILLS | sams, KNOWN)[0]
+    assert "in the name of Sam Rivera" in accounts.bill("when is leos brightline bill due?", sams, KNOWN)[0]
+
+
+def test_other_questions_about_a_bill_are_left_alone() -> None:
+    for asked in (
+        "how much is the late fee on my brightline bill?", "when was my brightline bill paid?", "how much is my rent?",
+        "when is my bill due?", "how much is due on my brightline bill and when?", "when is my wife's brightline bill due?",
+        "how much was my November brightline bill?", "how much is my Acme bill?",
+    ):
+        assert accounts.bill(asked, BILLS, KNOWN) is None, asked
+
+
+def test_the_day_a_bill_was_made_is_not_the_day_it_is_due() -> None:
+    page = ["ACME POWER\nBill Date 12/16/2026\nStatement date: Dec 16, 2026\nPay on Jan 5, 2027"]
+    assert accounts.is_the_bill_date("It is due on December 16, 2026.", page)
+    assert not accounts.is_the_bill_date("It is due on January 5, 2027.", page)
+    assert not accounts.is_the_bill_date("Dec 16, 2026", ["Bill date Dec 16, 2026\nDue upon receipt, Dec 16, 2026"])
