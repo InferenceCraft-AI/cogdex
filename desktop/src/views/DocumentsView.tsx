@@ -3,7 +3,7 @@ import { AddDocuments } from "../components/AddDocuments";
 import { GroupFilter } from "../components/GroupFilter";
 import { Icon } from "../components/Icon";
 import { openOnMac } from "../files";
-import { DOC_GROUPS, addedDate, docGroup, docTitle, plural, shortenHome } from "../labels";
+import { DOC_GROUPS, addedDate, docGroup, docTitle, folderName, plural, shortenHome } from "../labels";
 import type { DocumentRow, SkippedFile } from "../types";
 import { CARD, PAGE } from "../ui";
 
@@ -146,7 +146,9 @@ export function DocumentsView({
         <p className={`${CARD} p-8 text-center text-sm text-on-surface-variant`}>
           {documents.length
             ? `No document ${selected ? `in ${selected.label} ` : ""}is named “${filter.trim()}”.`
-            : "No documents yet. Add a PDF, photo or scan to begin."}
+            : `No documents yet. Choose Add documents, drag files onto this window, or put them in your ${
+                syncDir ? folderName(syncDir) : "Cogdex"
+              } folder.`}
         </p>
       )}
 

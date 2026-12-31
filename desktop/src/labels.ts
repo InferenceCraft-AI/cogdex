@@ -74,6 +74,11 @@ export function shortenHome(path: string): string {
   return path.replace(/^\/Users\/[^/]+/, "~");
 }
 
+/** A folder's own name, as Finder shows it. */
+export function folderName(path: string): string {
+  return path.replace(/\/+$/, "").split("/").pop() || path;
+}
+
 /** The folder a file or folder sits in. */
 export function parentFolder(path: string): string {
   return path.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";

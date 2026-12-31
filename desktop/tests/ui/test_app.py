@@ -401,8 +401,10 @@ def run():
         def edge_states():
             for theme in ("light", "dark"):
                 page, _ = open_app(theme, state="empty")
+                check("welcome names the folder", page.get_by_text("Or put files in your Cogdex_Sync folder").is_visible()
+                      and page.get_by_role("button", name="Show in Finder").is_visible())
                 nav(page, "Documents")
-                check("empty documents", page.get_by_text("No documents yet").is_visible())
+                check("empty documents", page.get_by_text("or put them in your Cogdex_Sync folder").is_visible())
                 check("no filters when empty", page.get_by_role("group", name="Show one kind of document").count() == 0)
                 nav(page, "Saved details")
                 check("empty details", page.get_by_text("Nothing saved yet").is_visible())

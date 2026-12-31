@@ -562,6 +562,7 @@ export default function App() {
               library={library}
               ready={conn === "ok"}
               adding={adding}
+              syncDir={status?.sync_dir ?? null}
               folderNotice={folderNotice}
               pendingReviews={reviews.length}
               onAsk={(question) => void onAsk(question)}

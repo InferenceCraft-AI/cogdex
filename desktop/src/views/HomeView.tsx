@@ -2,7 +2,8 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { AddDocuments } from "../components/AddDocuments";
 import { ExpiryRow } from "../components/ExpiryTimeline";
 import { Icon } from "../components/Icon";
-import { addedDate, docGroup, docTitle, plural } from "../labels";
+import { openOnMac } from "../files";
+import { addedDate, docGroup, docTitle, folderName, plural } from "../labels";
 import { suggestions } from "../suggestions";
 import type { Library } from "../types";
 import { CARD, PAGE } from "../ui";
@@ -12,6 +13,7 @@ type Props = {
   library: Library;
   ready: boolean;
   adding: boolean;
+  syncDir: string | null;
   folderNotice: ReactNode;
   pendingReviews: number;
   onAsk: (question: string) => void;
@@ -33,6 +35,7 @@ export function HomeView({
   library,
   ready,
   adding,
+  syncDir,
   folderNotice,
   pendingReviews,
   onAsk,
@@ -72,6 +75,19 @@ export function HomeView({
             </p>
           </div>
           <AddDocuments adding={adding} onAdd={onAdd} />
+          {syncDir && !folderNotice && (
+            <p className="text-[13px] leading-relaxed text-on-surface-variant">
+              Or put files in your <strong className="font-semibold text-on-surface">{folderName(syncDir)}</strong>{" "}
+              folder and Cogdex reads them on its own.{" "}
+              <button
+                type="button"
+                onClick={() => openOnMac(syncDir)}
+                className="font-medium text-primary hover:underline"
+              >
+                Show in Finder
+              </button>
+            </p>
+          )}
         </section>
         {folderNotice && <div className="mx-auto w-full max-w-[560px]">{folderNotice}</div>}
       </div>
