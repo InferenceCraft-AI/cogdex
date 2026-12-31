@@ -1147,6 +1147,19 @@ class SemanticMemory:
             chunks.extend(sorted((dict(row) for row in rows), key=lambda c: c["chunk_index"]))
         return chunks[:limit]
 
+    def shown_with(self, sources: list[str]) -> list[dict]:
+        """Passages to send with an answer, some from every document it names.
+
+        Twelve documents were listed as expiring, and the long ones used up the limit.
+        Clicking the others said "Cogdex no longer has this document".
+        """
+        chunks = self.chunks_for(sources)
+        sent = {chunk["source_path"] for chunk in chunks}
+        for source in dict.fromkeys(sources):
+            if source not in sent:
+                chunks += self.chunks_for([source], limit=2)
+        return chunks
+
     def _prefer_topic_matches(self, query: str, chunks: list[dict]) -> list[dict]:
         """When the question names a document topic, float matching chunks up.
 

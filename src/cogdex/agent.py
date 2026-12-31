@@ -919,7 +919,7 @@ class Agent:
                 "question": question,
                 "answer": reply,
                 "citations": files,
-                "sources": self.semantic.chunks_for(
+                "sources": self.semantic.shown_with(
                     [path for path in documents if Path(path).name in files]
                 ),
                 "facts_used": [],
@@ -936,7 +936,7 @@ class Agent:
                     "question": question,
                     "answer": reply,
                     "citations": files,
-                    "sources": self.semantic.chunks_for(
+                    "sources": self.semantic.shown_with(
                         [path for path in documents if Path(path).name in files]
                     ),
                     "facts_used": [],
@@ -964,7 +964,7 @@ class Agent:
                     "question": question,
                     "answer": reply,
                     "citations": [Path(path).name for path in paths],
-                    "sources": self.semantic.chunks_for(paths),
+                    "sources": self.semantic.shown_with(paths),
                     "facts_used": [],
                 }
             reworded = insurance.member_id_instead(prompt_question, list(cards.values()))
@@ -1052,7 +1052,7 @@ class Agent:
                 "question": question,
                 "answer": reply,
                 "citations": [Path(path).name for path in paths],
-                "sources": self.semantic.chunks_for(paths),
+                "sources": self.semantic.shown_with(paths),
                 "facts_used": [],
             }
 
@@ -1064,7 +1064,7 @@ class Agent:
                     "question": question,
                     "answer": reply,
                     "citations": [Path(path).name for path in paths],
-                    "sources": self.semantic.chunks_for(paths),
+                    "sources": self.semantic.shown_with(paths),
                     "facts_used": [],
                 }
 
@@ -1077,7 +1077,7 @@ class Agent:
                 "question": question,
                 "answer": "\n\n".join(part for part in (reply or NOT_FOUND_REPLY, caution) if part),
                 "citations": files,
-                "sources": self.semantic.chunks_for(
+                "sources": self.semantic.shown_with(
                     [path for path in documents if Path(path).name in files]
                 ),
                 "facts_used": [],
@@ -1092,7 +1092,7 @@ class Agent:
                 "question": question,
                 "answer": reply,
                 "citations": [Path(path).name],
-                "sources": self.semantic.chunks_for([path]),
+                "sources": self.semantic.shown_with([path]),
                 "facts_used": [],
             }
 
@@ -1115,7 +1115,7 @@ class Agent:
                 "question": question,
                 "answer": f"{reply}\n\n{note}" if note else reply,
                 "citations": [Path(path).name for path in paths],
-                "sources": self.semantic.chunks_for(paths),
+                "sources": self.semantic.shown_with(paths),
                 "facts_used": [],
             }
 
@@ -1126,7 +1126,7 @@ class Agent:
                 "question": question,
                 "answer": reply,
                 "citations": [Path(path).name for path in paths],
-                "sources": self.semantic.chunks_for(paths),
+                "sources": self.semantic.shown_with(paths),
                 "facts_used": [],
             }
 
@@ -1300,7 +1300,7 @@ class Agent:
             if checked:
                 answer, citations, note = checked
                 answered = bool(answer)
-                chunks = self.semantic.chunks_for(
+                chunks = self.semantic.shown_with(
                     [path for path in documents if Path(path).name in citations]
                 )
         if (
@@ -1472,7 +1472,7 @@ class Agent:
                 or holder.casefold() in asked
             )
         ]
-        sources = self.semantic.chunks_for(paths) if paths else []
+        sources = self.semantic.shown_with(paths) if paths else []
         if paths and not sources:
             sources = [{"source_path": path, "content": documents[path]} for path in paths]
         citations = [Path(path).name for path in paths] or [MEMORY_CITATION]
@@ -1506,7 +1506,7 @@ class Agent:
                 found.append(path)
         if not found:
             return [MEMORY_CITATION], []
-        return [Path(path).name for path in found], self.semantic.chunks_for(found)
+        return [Path(path).name for path in found], self.semantic.shown_with(found)
 
     def _travel_answer(self, question: str, search_query: str, chunks: list[dict]) -> dict | None:
         """Answer a travel lookup straight from the I-94 record, as a table.

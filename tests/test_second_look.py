@@ -79,3 +79,23 @@ def test_the_document_printing_the_rare_word_is_also_read(tmp_path) -> None:
         assert found[-1].endswith("till.txt") and len(found) == 4
         # Every paper has her name, so her name alone picks none.
         assert len(memory.likeliest_documents("Where is Nia?", hits)) == 3
+
+
+def test_every_document_an_answer_names_can_be_opened(tmp_path) -> None:
+    from cogdex.agent import Agent
+    from cogdex.config import Settings
+    from cogdex.db.connection import Database
+
+    settings = Settings(embedding_dim=8)
+    with Database(tmp_path / "m.db", embedding_dim=8) as conn:
+        agent = Agent(conn, settings)
+        agent.semantic.embed = lambda texts: [[0.2] * 8 for _ in texts]
+        for n in range(14):
+            # The first is long enough to use up the limit alone.
+            page = f"CARD {n}\nDate of expiry: 2027-03-{n + 10}\n" + ("Terms apply to this card.\n" * (900 if n == 0 else 1))
+            (tmp_path / f"Card_{n}.txt").write_text(page)
+            agent.semantic.ingest_file(tmp_path / f"Card_{n}.txt")
+        result = agent.ask("Which documents expire in 2027?")
+    sent = {chunk["source_path"].split("/")[-1] for chunk in result["sources"]}
+    assert len(result["citations"]) == 14
+    assert set(result["citations"]) == sent
