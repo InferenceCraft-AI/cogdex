@@ -38,7 +38,7 @@ def test_each_company_gives_its_own_account_number() -> None:
 def test_two_accounts_with_one_company_are_both_listed() -> None:
     reply, files = accounts.answer("my brightline account number", DOCS, KNOWN)
     assert "statement: 8260 16 043 0551234" in reply
-    assert "Internet Bill: BL-7741203" in reply
+    assert "Internet Bill (Sam Rivera): BL-7741203" in reply
     assert len(files) == 2
 
 
@@ -92,3 +92,46 @@ def test_w2_wages_are_not_read_off_a_job_offer() -> None:
     assert not accounts.not_that_form("What is Ingrid's salary?", ["Offer.txt"], docs)
     assert not accounts.not_that_form("net pay on my pay stub", ["stub.pdf"], docs)
     assert not accounts.not_that_form("my W-2 wages", ["Saved memory"], docs)
+
+
+def test_a_file_named_after_the_company_does_not_make_it_a_person() -> None:
+    # "pec.pdf" and a statement called "Brightline" put both among the known names.
+    known = KNOWN | {"pec", "brightline"}
+    for asked, number in (
+        ("Whats leos brightline internet account number ?", "8260 16 043 0551234"),
+        ("Whats leos pec electric account number ?", "4001557720"),
+        ("Whats sams brightline account number", "BL-7741203"),
+    ):
+        reply, files = accounts.answer(asked, DOCS, known)
+        assert reply == f"The account number is **{number}**.", asked
+        assert len(files) == 1
+    # A person is still a person.
+    assert accounts.answer("what is leo account number", DOCS, known) is None
+    assert accounts.answer("what is sam's account number", DOCS, known) is None
+
+
+def test_a_bill_without_their_name_is_never_called_theirs() -> None:
+    sams = {"/x/Internet_Bill.txt": SAMS_CABLE}
+    unnamed = {"/x/page2.txt": "BRIGHTLINE\nAccount number: 55512399\nAmount due $60.00"}
+    reply, files = accounts.answer("Leo's Brightline account number", sams, KNOWN)
+    assert "couldn't find a bill from this company with Leo's name" in reply
+    assert "in the name of Sam Rivera" in reply
+    # Sam's is left out when there is one that could be Leo's.
+    reply, files = accounts.answer("Leo's Brightline account number", sams | unnamed, KNOWN)
+    assert "55512399" in reply and "BL-7741203" not in reply and "Check whose it is" in reply
+    assert files == ["/x/page2.txt"]
+    # And both are left out when one has Leo's name.
+    reply, files = accounts.answer("Leo's Brightline account number", DOCS | unnamed, KNOWN)
+    assert reply == "The account number is **8260 16 043 0551234**." and files == ["/x/statement.pdf"]
+
+
+def test_an_initial_or_a_joint_account_still_counts_as_theirs() -> None:
+    passport = {"/x/Leo_Passport.txt": "PASSPORT DETAILS\nFull name: LEO JAMES RIVERA"}
+    short = {"/x/bill.txt": "ACME\nAccount holder: L. Rivera\nAccount number: 11223344"}
+    joint = {"/x/bill.txt": "ACME\nAccount holder: Ana Rivera and Leo Rivera\nAccount number: 11223344"}
+    for bill in (short, joint):
+        assert accounts.answer("Leo's Acme account number", passport | bill, KNOWN)[0] == (
+            "The account number is **11223344**."
+        )
+    stranger = {"/x/bill.txt": "ACME\nAccount holder: L. Okafor\nAccount number: 11223344"}
+    assert "in the name of L. Okafor" in accounts.answer("Leo's Acme account number", passport | stranger, KNOWN)[0]

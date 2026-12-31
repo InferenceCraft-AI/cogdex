@@ -8,6 +8,7 @@ Which company a bill is from is settled here, in code, before any number is give
 import re
 from pathlib import Path
 
+from cogdex import people as names
 from cogdex.expiry import _display_name
 
 _ASKS = re.compile(r"\b(?:account|acct)\s*(?:numbers?|nos?\b\.?|num|id|#)", re.IGNORECASE)
@@ -40,6 +41,42 @@ _PRINTED = re.compile(
 )
 _PAYABLE = re.compile(r"\bpayable\s+to:?\s+([^\n.]{3,60})", re.IGNORECASE)
 _SITE = re.compile(r"\b(?:[\w-]+\.)*([\w-]{3,})\.(?:com|net|org|gov|coop|co|io|us|edu)\b", re.IGNORECASE)
+
+_HOLDER = re.compile(
+    r"\b(?:account holder|account name|customer name|customer|subscriber|bill(?:ed)? to|full name|^[ \t]*name)[ \t]*:[ \t]*"
+    r"(?P<name>[A-Z][\w.'-]*(?:[ \t][A-Z][\w.'-]*){1,3}?)(?=[ \t]*$|[ \t]{2,}|[ \t]+\w+(?:[ \t]\w+)?[ \t]*:)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _holder(text: str) -> str | None:
+    """The name a bill prints beside "Account holder"."""
+    match = _HOLDER.search(text)
+    return match["name"].title() if match and not re.search(r"\d", match["name"]) else None
+
+
+def _names(text: str, person: str, documents: dict[str, str]) -> bool:
+    """Whether a bill names this person, also as "L. Rivera" when Leo is a Rivera."""
+    if _has(text, person):
+        return True
+    short = re.fullmatch(r"(\w)\.? (?:.* )?(\w+)", _holder(text) or "")
+    return bool(short) and short[1].casefold() == person[0] and any(
+        re.search(rf"\b{re.escape(person)}(?:[ \t]+\w+)?[ \t]+{short[2]}\b", page, re.IGNORECASE)
+        for page in documents.values()
+    )
+
+
+def _company_taken_for_a_person(question: str, known: set[str], documents: dict[str, str]) -> set[str]:
+    """Words in ``known`` only because a file is called "pec.pdf"."""
+    sure = names._people_on_file(documents)
+    sure |= {holder.split()[0].casefold() for text in documents.values() if (holder := _holder(text))}
+    return {
+        word
+        for word in known - sure
+        if _has(question, word)
+        and not re.search(rf"\b{re.escape(word)}['\u2019]s?\b", question, re.IGNORECASE)
+        and any(_is_from({word}, path, text) for path, text in documents.items())
+    }
 
 
 def _split(question: str, known: set[str]) -> tuple[set[str], set[str], set[str]]:
@@ -88,14 +125,18 @@ def answer(question: str, documents: dict[str, str], known: set[str]) -> tuple[s
         return None
     people, company, service = _split(question, known)
     if not company:
+        people, company, service = _split(question, known - _company_taken_for_a_person(question, known, documents))
+    if not company:
         return None
-    bills = {
+    sent = {
         path: text
         for path, text in documents.items()
         if not Path(path).stem.upper().endswith("INDEX")
         and _is_from(company, path, text)
-        and all(_has(text, name) for name in people)
     }
+    bills = {p: text for p, text in sent.items() if all(_names(text, name, documents) for name in people)}
+    if not bills:
+        return _not_in_their_name(people, sent)
     numbers = {path: value for path, text in bills.items() if (value := _printed(text))}
     if len(_distinct(numbers)) > 1:
         narrowed = {p: v for p, v in numbers.items() if all(_has(f"{p}\n{bills[p]}", word) for word in service)}
@@ -104,8 +145,30 @@ def answer(question: str, documents: dict[str, str], known: set[str]) -> tuple[s
         return None
     if len(_distinct(numbers)) == 1:
         return f"The account number is **{next(iter(numbers.values()))}**.", list(numbers)
-    lines = [f"- {_display_name(path)}: {value}" for path, value in numbers.items()]
+    lines = [
+        f"- {_display_name(path)}{f' ({holder})' if (holder := _holder(bills[path])) else ''}: {value}"
+        for path, value in numbers.items()
+    ]
     return "\n".join(["More than one document shows an account number:", "", *lines]), list(numbers)
+
+
+def _not_in_their_name(people: set[str], sent: dict[str, str]) -> tuple[str, list[str]] | None:
+    """The company's bills when none names the person asked about, saying so."""
+    numbers = {path: value for path, text in sent.items() if (value := _printed(text))}
+    # One in somebody else's name is given only when there is nothing better.
+    unnamed = {path: value for path, value in numbers.items() if not _holder(sent[path])}
+    numbers = unnamed or numbers
+    if not numbers:
+        return None
+    who = " and ".join(sorted(name.capitalize() for name in people))
+    lines = [f"I couldn't find a bill from this company with {who}'s name on it.", ""]
+    for path, value in numbers.items():
+        holder = _holder(sent[path])
+        whose = f"is in the name of {holder} and shows" if holder else "shows"
+        lines.append(f"- {_display_name(path)} {whose} account number {value}")
+    if unnamed:
+        lines += ["", "Check whose it is before you use it."]
+    return "\n".join(lines), list(numbers)
 
 
 def _distinct(numbers: dict[str, str]) -> set[str]:
