@@ -207,7 +207,15 @@ class ModelStatus(BaseModel):
     present: bool
 
 
+class DownloadProgress(BaseModel):
+    step: str
+    received: int
+    total: int
+    idle_seconds: int
+
+
 class SetupStatus(BaseModel):
+    download: DownloadProgress | None = None
     ollama_url: str
     ollama_reachable: bool
     ollama_error: str | None = None

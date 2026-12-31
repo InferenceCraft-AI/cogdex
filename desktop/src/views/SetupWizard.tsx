@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, fetchSetupStatus, prepareEngine } from "../api";
 import { BrandMark } from "../components/BrandMark";
 import { Icon } from "../components/Icon";
 import { MacRequirementsNotice } from "../components/MacRequirementsNotice";
+import { describeDownload, type Sample } from "../downloadProgress";
 import { plural } from "../labels";
 import type { SetupStatus } from "../types";
 
@@ -14,6 +15,7 @@ type Props = {
   onAuthError: () => void;
   onClose: () => void;
   onStartIndexing: () => void;
+  onBusy: (busy: boolean) => void;
 };
 
 export function SetupWizard({
@@ -22,6 +24,7 @@ export function SetupWizard({
   onAuthError,
   onClose,
   onStartIndexing,
+  onBusy,
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(status?.user_message ?? "");
@@ -42,14 +45,17 @@ export function SetupWizard({
   }[] = [
     {
       key: "engine",
-      title: "Starting Cogdex",
+      title:
+        engineOk || status?.engine_installed ? "Starting Cogdex" : "Downloading Cogdex’s engine",
       subtitle: engineOk
         ? "Running only on this Mac"
-        : busy
-          ? "Downloading. This needs the internet once (about 180 MB)"
-          : "A one-time download is needed",
+        : status?.engine_installed
+          ? "Almost there…"
+          : busy
+            ? "Downloading. This needs the internet once (about 180 MB)"
+            : "A one-time download is needed",
       state: engineOk ? "done" : "active",
-      badge: engineOk ? "Ready" : busy ? "Downloading" : undefined,
+      badge: engineOk ? "Ready" : busy && !status?.engine_installed ? "Downloading" : undefined,
     },
     {
       key: "chat",
@@ -92,6 +98,44 @@ export function SetupWizard({
     setMessage(next.user_message || "");
     return next;
   }
+
+  useEffect(() => {
+    onBusy(busy);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
+
+  // While the download runs, ask how far it has got.
+  useEffect(() => {
+    if (!busy) return;
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      fetchSetupStatus()
+        .then((next) => {
+          if (stopped) return;
+          onStatus(next);
+          setMessage(next.user_message || "");
+        })
+        .catch(() => {
+          /* the next tick tries again */
+        });
+    }, 1000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [busy, onStatus]);
+
+  const download = busy ? (status?.download ?? null) : null;
+  // Where this download was when first seen, to work out its speed.
+  const firstSample = useRef<Sample | null>(null);
+  if (!download) firstSample.current = null;
+  else if (
+    firstSample.current?.step !== download.step ||
+    download.received < firstSample.current.received ||
+    download.idle_seconds >= 15
+  )
+    firstSample.current = { at: Date.now(), step: download.step, received: download.received };
+  const bar = download && describeDownload(download, firstSample.current, Date.now());
 
   async function runPrepare() {
     setBusy(true);
@@ -149,7 +193,12 @@ export function SetupWizard({
 
         <div className="flex flex-col gap-4">
           {steps.map(({ key, ...step }) => (
-            <StepRow key={key} {...step} stopped={!busy && !!failure} />
+            <StepRow
+              key={key}
+              {...step}
+              stopped={!busy && !!failure}
+              bar={download?.step === key && step.state === "active" ? bar : null}
+            />
           ))}
         </div>
 
@@ -198,12 +247,14 @@ function StepRow({
   state,
   badge,
   stopped,
+  bar,
 }: {
   title: string;
   subtitle: string;
   state: StepState;
   badge?: string;
   stopped: boolean;
+  bar: { percent: number | null; detail: string } | null;
 }) {
   const shell =
     state === "active"
@@ -235,6 +286,29 @@ function StepRow({
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <span className="truncate text-lg font-medium text-on-surface">{title}</span>
         <span className="text-[13px] text-on-surface-variant">{subtitle}</span>
+        {bar && (
+          <div className="mt-3 flex flex-col gap-1.5">
+            <div
+              role="progressbar"
+              aria-label={title}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={bar.percent ?? undefined}
+              className="h-1.5 overflow-hidden rounded-full bg-outline-variant/30"
+            >
+              <div
+                className={`h-full rounded-full bg-primary transition-[width] duration-1000 ease-linear ${
+                  bar.percent === null ? "w-1/4 animate-pulse" : ""
+                }`}
+                style={bar.percent === null ? undefined : { width: `${bar.percent}%` }}
+              />
+            </div>
+            <div className="flex justify-between gap-3 text-xs tabular-nums text-on-surface-variant">
+              <span>{bar.detail}</span>
+              {bar.percent !== null && <span>{bar.percent}%</span>}
+            </div>
+          </div>
+        )}
       </div>
       {badge && (
         <span

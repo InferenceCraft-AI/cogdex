@@ -60,6 +60,7 @@ from cogdex.db.connection import Database, connect, scrub, scrub_if_pending
 from cogdex.erase import clear_logs, forget_documents, forget_everything
 from cogdex.expiry import find_expiries
 from cogdex.extract import KIND_LABELS, ExtractedField
+from cogdex.inference import progress
 from cogdex.inference.ollama import OllamaClient, OllamaError
 from cogdex.inference.runtime import (
     engine_installed,
@@ -592,6 +593,7 @@ def setup_status(conn: sqlite3.Connection = Depends(get_conn)) -> SetupStatus:
             models_ready=models_ready,
         ),
         install_url=None,
+        download=progress.snapshot(),
     )
 
 

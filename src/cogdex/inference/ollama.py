@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
+from collections.abc import Callable
 
 import httpx
 
@@ -81,29 +83,54 @@ class OllamaClient:
         names = available if available is not None else self.list_models()
         return wanted in names or (":" not in wanted and f"{wanted}:latest" in names)
 
-    def pull(self, model: str, timeout: float = 3600.0) -> None:
-        """Download a model. Blocks until Ollama finishes (can take several minutes)."""
+    def pull(
+        self,
+        model: str,
+        timeout: float = 3600.0,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> None:
+        """Download a model. Blocks until Ollama finishes (can take several minutes).
+
+        ``on_progress`` gets the bytes downloaded and expected, summed over the
+        model's parts. The expected size can grow as Ollama lists more parts.
+        """
         url = f"{self.base_url}/api/pull"
+        parts: dict[str, tuple[int, int]] = {}
         try:
-            response = httpx.post(
+            with httpx.stream(
+                "POST",
                 url,
-                json={"model": model, "name": model, "stream": False},
+                json={"model": model, "name": model, "stream": True},
                 timeout=timeout,
-            )
+            ) as response:
+                if response.status_code >= 400:
+                    response.read()
+                    detail = response.text.strip() or response.reason_phrase
+                    raise OllamaError(f"Ollama error ({response.status_code}): {detail}")
+                status = ""
+                for line in response.iter_lines():
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if event.get("error"):
+                        raise OllamaError(str(event["error"]))
+                    status = event.get("status", status)
+                    digest, total = event.get("digest"), event.get("total")
+                    if on_progress and digest and total:
+                        parts[digest] = (event.get("completed", 0), total)
+                        on_progress(
+                            sum(done for done, _ in parts.values()),
+                            sum(size for _, size in parts.values()),
+                        )
         except httpx.ConnectError as exc:
             raise OllamaError(
                 f"Cannot reach Ollama at {self.base_url}. Start it with `ollama serve`."
             ) from exc
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             raise OllamaError(f"Ollama request failed: {exc}") from exc
 
-        if response.status_code >= 400:
-            detail = response.text.strip() or response.reason_phrase
-            raise OllamaError(f"Ollama error ({response.status_code}): {detail}")
-
-        payload = response.json() if response.content else {}
-        if payload.get("error"):
-            raise OllamaError(str(payload["error"]))
+        if status != "success":
+            raise OllamaError("Ollama request failed: the download disconnected early")
 
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
         if not texts:

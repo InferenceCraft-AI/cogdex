@@ -20,6 +20,7 @@ from pathlib import Path
 import httpx
 
 from cogdex.config import Settings, get_settings
+from cogdex.inference import progress
 from cogdex.inference.ollama import OllamaClient, OllamaError
 from cogdex.logs import open_log
 
@@ -202,19 +203,29 @@ def install_engine(settings: Settings | None = None) -> Path:
         with httpx.Client(follow_redirects=True, timeout=600.0) as client:
             with client.stream("GET", url) as response:
                 response.raise_for_status()
+                total = int(getattr(response, "headers", {}).get("content-length") or 0)
+                received = 0
+                progress.report("engine", received, total)
                 with archive.open("wb") as handle:
                     for chunk in response.iter_bytes(1024 * 256):
                         digest.update(chunk)
                         handle.write(chunk)
+                        received += len(chunk)
+                        progress.report("engine", received, total)
     except httpx.HTTPError as exc:
         archive.unlink(missing_ok=True)
+        progress.clear()
         raise OllamaError(
             "Cogdex could not download the private engine. "
             "Check your internet connection and try again."
         ) from exc
+    except BaseException:
+        progress.clear()
+        raise
 
     if expected and digest.hexdigest() != expected.lower():
         archive.unlink(missing_ok=True)
+        progress.clear()
         raise OllamaError(
             "The private engine download was incomplete or changed. "
             "Check your internet connection and try again."
@@ -229,6 +240,7 @@ def install_engine(settings: Settings | None = None) -> Path:
         ) from exc
     finally:
         archive.unlink(missing_ok=True)
+        progress.clear()
 
     for path in dest.rglob("ollama"):
         if path.is_file():
@@ -264,7 +276,11 @@ def ensure_models(settings: Settings | None = None) -> list[str]:
     for role, name in wanted:
         if client.model_present(name, available):
             continue
-        client.pull(name)
+        progress.report(role, 0, 0)
+        try:
+            client.pull(name, on_progress=lambda done, total: progress.report(role, done, total))
+        finally:
+            progress.clear()
         pulled.append(role)
         available = client.list_models()
     return pulled

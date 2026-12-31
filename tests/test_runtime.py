@@ -255,3 +255,31 @@ def test_setup_errors_say_what_went_wrong() -> None:
     assert "internet" in shown("Ollama request failed: The read operation timed out")
     # Answering a question never uses the internet, so it must not be blamed.
     assert "internet" not in shown("Ollama request failed: The read operation timed out", False)
+
+
+def test_model_download_progress_is_visible_then_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cogdex.inference import progress, runtime
+
+    seen = []
+
+    class Client:
+        def __init__(self, _settings) -> None:
+            pass
+
+        def list_models(self) -> list[str]:
+            return []
+
+        def model_present(self, _name, _available) -> bool:
+            return False
+
+        def pull(self, _name, on_progress=None) -> None:
+            on_progress(40, 100)
+            seen.append(progress.snapshot())
+
+    monkeypatch.setattr(runtime, "OllamaClient", Client)
+    runtime.ensure_models(Settings())
+    assert [(s["step"], s["received"], s["total"]) for s in seen] == [
+        ("chat", 40, 100),
+        ("embedding", 40, 100),
+    ]
+    assert progress.snapshot() is None

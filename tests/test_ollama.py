@@ -18,17 +18,54 @@ class FakeResponse:
         return self._payload
 
 
-def test_ollama_pull(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = OllamaClient(Settings())
+def _fake_pull_stream(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> None:
+    class Stream:
+        status_code = 200
 
-    def fake_post(url, json=None, timeout=None):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_lines(self):
+            return iter(lines)
+
+    def fake_stream(method, url, json=None, timeout=None):
         assert url.endswith("/api/pull")
         assert json["name"] == "llama3.2"
-        assert json["stream"] is False
-        return FakeResponse({"status": "success"})
+        assert json["stream"] is True
+        return Stream()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
-    client.pull("llama3.2")
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+
+
+def test_ollama_pull_reports_bytes_across_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_pull_stream(
+        monkeypatch,
+        [
+            '{"status":"pulling manifest"}',
+            '{"status":"pulling a","digest":"a","total":100,"completed":40}',
+            '{"status":"pulling b","digest":"b","total":10}',
+            '{"status":"pulling a","digest":"a","total":100,"completed":100}',
+            '{"status":"success"}',
+        ],
+    )
+    seen: list[tuple[int, int]] = []
+    OllamaClient(Settings()).pull("llama3.2", on_progress=lambda *p: seen.append(p))
+    assert seen == [(40, 100), (40, 110), (100, 110)]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [['{"status":"pulling manifest"}'], ['{"error":"no space left on device"}']],
+)
+def test_ollama_pull_fails_unless_it_finishes(
+    monkeypatch: pytest.MonkeyPatch, lines: list[str]
+) -> None:
+    _fake_pull_stream(monkeypatch, lines)
+    with pytest.raises(OllamaError):
+        OllamaClient(Settings()).pull("llama3.2")
 
 
 def test_model_present_ignores_latest_tag() -> None:

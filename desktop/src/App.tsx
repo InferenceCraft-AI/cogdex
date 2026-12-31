@@ -64,6 +64,7 @@ export default function App() {
   const { view, setView, back, forward } = useViewHistory("home");
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [settingUp, setSettingUp] = useState(false);
   const [needsMove, setNeedsMove] = useState(false);
   const [booting, setBooting] = useState(true);
   const [showWizard, setShowWizard] = useState(false);
@@ -483,7 +484,9 @@ export default function App() {
         documents={status?.documents ?? null}
         attention={library.alerts.filter((a) => a.status !== "ok" && a.days_left >= -90).length}
         sync={
-          conn === "bad" || bootError
+          !bootError && (settingUp || status?.download)
+            ? "setup"
+            : conn === "bad" || bootError
             ? "offline"
             : booting || !status
               ? "starting"
@@ -534,6 +537,7 @@ export default function App() {
             <SetupWizard
               status={status}
               onStatus={setStatus}
+              onBusy={setSettingUp}
               onAuthError={() => setTokenOpen(true)}
               onClose={() => {
                 sessionStorage.setItem("cogdex.wizardDismissed", "1");

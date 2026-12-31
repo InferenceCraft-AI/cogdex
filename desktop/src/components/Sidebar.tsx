@@ -31,10 +31,11 @@ const NAV: { id: ViewId; label: string; icon: string }[] = [
   { id: "reminders", label: "Expiry dates", icon: "event" },
 ];
 
-export type SyncState = "starting" | "reading" | "ok" | "offline";
+export type SyncState = "starting" | "setup" | "reading" | "ok" | "offline";
 
 const SYNC: Record<SyncState, { icon: string; className: string }> = {
   starting: { icon: "hourglass_empty", className: "text-on-surface-variant" },
+  setup: { icon: "hourglass_empty", className: "text-on-surface-variant" },
   reading: { icon: "sync", className: "animate-spin text-primary" },
   ok: { icon: "check_circle", className: "text-primary" },
   offline: { icon: "error", className: "text-error" },
@@ -57,6 +58,7 @@ export function Sidebar({
   useVibrancy();
   const syncLabel = {
     starting: "Getting ready…",
+    setup: "Setting up…",
     reading: "Reading new documents…",
     ok: documents ? "Up to date" : "Ready",
     offline: "Not ready yet",
