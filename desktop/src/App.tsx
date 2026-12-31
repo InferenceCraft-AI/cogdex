@@ -77,6 +77,8 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  // "Not now" holds until the files being read are done, not until the next one.
+  const reviewLater = useRef(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [library, setLibrary] = useState<Library>(EMPTY);
   const [adding, setAdding] = useState(false);
@@ -267,11 +269,14 @@ export default function App() {
         gathered.push(...events);
         if (!gathered.length) localStorage.setItem(KEY, String(latest_id));
         else if (readyToAnnounce(events.length, pending ?? 0, Date.now() - since)) announce();
-        if (!events.length) return;
+        if (!events.length) {
+          if (!pending) reviewLater.current = false;
+          return;
+        }
 
         await refreshStatus();
         const changed = changedPaths(events);
-        if ((await fetchReviews()).some((review) => changed.has(review.path))) {
+        if (!reviewLater.current && (await fetchReviews()).some((review) => changed.has(review.path))) {
           setReviewOpen(true);
         }
       } catch {
@@ -632,7 +637,11 @@ export default function App() {
       {reviewOpen && reviews.length > 0 && (
         <ReviewDialog
           reviews={reviews}
-          onClose={() => setReviewOpen(false)}
+          onClose={() => {
+            reviewLater.current = true;
+            setReviewOpen(false);
+          }}
+          onDone={() => setReviewOpen(false)}
           onChanged={() => void refreshStatus()}
           onToast={showToast}
         />
