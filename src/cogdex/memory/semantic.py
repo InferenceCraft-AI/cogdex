@@ -145,6 +145,25 @@ _ID_DOCUMENT = re.compile(
 )
 
 
+# "Insured: MAYA E RIVERA, SAM RIVERA", or the names on the line below the label.
+_POLICY_HOLDERS = re.compile(
+    r"^[ \t]*(?:(?:named )?insured(?:\(s\)|s)?|policy[ -]?holders?|insured drivers?|covered drivers?)"
+    r"(?: names?)?[ \t]*(?::[ \t]*\n?|\n)(?P<names>[^\n]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _is_policy_holder(text: str, tokens: list[str]) -> bool:
+    """Whether an insurance card or policy names this person as one it insures."""
+    first_names = {
+        words[0].casefold()
+        for match in _POLICY_HOLDERS.finditer(text)
+        for name in re.split(r",|&|\band\b", match["names"], flags=re.IGNORECASE)
+        if (words := re.findall(r"[^\W\d_]+", name))
+    }
+    return any(token.casefold() in first_names for token in tokens)
+
+
 def is_relation_question(query: str) -> bool:
     """"Dylan's wife's passport" is about someone other than the named person."""
     return bool(_RELATION_WORDS & {word.lower() for word in re.findall(r"[A-Za-z]+", query)})
@@ -1017,6 +1036,9 @@ class SemanticMemory:
         for source, parts in by_file.items():
             text = "\n".join(part["content"] for part in parts)
             if not _ID_DOCUMENT.search(f"{Path(source).name}\n{text}"):
+                continue
+            # A car insurance card says to swap driver's license details after a crash.
+            if not _ASKS_FOR_ID.search(query) and _is_policy_holder(text, tokens):
                 continue
             if all(identity_score(part["content"], tokens, source) < _IDENTITY_PRIMARY for part in parts):
                 return True
