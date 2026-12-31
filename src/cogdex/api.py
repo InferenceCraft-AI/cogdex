@@ -72,6 +72,7 @@ from cogdex.inference.runtime import (
     status_message,
     stop_engine,
 )
+from cogdex.keepalive import KeepAlive
 from cogdex.memory.chat_log import ChatLog
 from cogdex.memory.episodic import EpisodicMemory, Fact
 from cogdex.memory.semantic import SemanticMemory
@@ -167,6 +168,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+# Added before CORS, so that a reply kept open still carries the CORS headers.
+app.add_middleware(KeepAlive)
 
 # Tauri (and Vite) load from a different origin than the API. Localhost-only
 # clients with a bearer token; this does not open the API to the public internet.
