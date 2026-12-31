@@ -4,13 +4,17 @@ type Source = { source_path?: string | null; content: string };
 
 // Same shape as _IDENTIFIER in src/cogdex/agent.py: passport, policy and member numbers.
 const IDENTIFIER = /[A-Z0-9][A-Z0-9-]{4,}/g;
+// "1234 0000 1111": an account number printed in groups, each too short on its own.
+const GROUPED = /(?<![A-Z0-9-])\d{2,}(?: \d{2,})+(?![A-Z0-9-])/g;
 // The summary mrz.py puts above a passport page is derived text, not the scan.
 const DERIVED = /^PASSPORT DETAILS \(decoded[^\n]*\n(?:[^\n]+\n?)*/;
 const MAX_LINE = 160;
 
 function identifiers(text: string): string[] {
   const found = text.toUpperCase().match(IDENTIFIER) ?? [];
-  return [...new Set(found.filter((token) => /\d/.test(token) && !/^\d{4}-\d{2}-\d{2}$/.test(token)))];
+  const grouped = (text.match(GROUPED) ?? []).filter((run) => run.replace(/ /g, "").length >= 8);
+  const single = found.filter((token) => /\d/.test(token) && !/^\d{4}-\d{2}-\d{2}$/.test(token));
+  return [...new Set([...grouped, ...single])];
 }
 
 function fileName(path: string | null | undefined): string {
@@ -19,7 +23,7 @@ function fileName(path: string | null | undefined): string {
 
 function holds(line: string, id: string): boolean {
   const upper = line.toUpperCase();
-  return upper.includes(id) || upper.replace(/\s+/g, "").includes(id);
+  return upper.includes(id) || upper.replace(/\s+/g, "").includes(id.replace(/ /g, ""));
 }
 
 function trim(line: string, id: string): string {

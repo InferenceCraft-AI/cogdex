@@ -38,3 +38,10 @@ test("answers without identifiers get no quote", () => {
   assert.deepEqual(sourceQuotes("It expires on 2027-03-14, in 4 months.", ["Maya_Passport.pdf"], [PASSPORT]), []);
   assert.deepEqual(sourceQuotes("Your blood type is O positive.", ["Maya_Passport.pdf"], [PASSPORT]), []);
 });
+
+test("quotes an account number printed in groups", () => {
+  const bank = { source_path: "/docs/eStmt.pdf", content: "Page 1\nAccount number: 1234 0000 1111\nCall 800 1" };
+  const found = [{ file: "eStmt.pdf", line: "Account number: 1234 0000 1111" }];
+  assert.deepEqual(sourceQuotes("The account number is **1234 0000 1111**.", ["eStmt.pdf"], [bank]), found);
+  assert.deepEqual(sourceQuotes("It ends on 28 2026.", ["eStmt.pdf"], [bank]), []);
+});
