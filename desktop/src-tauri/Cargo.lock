@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "cogdex"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "getrandom 0.2.17",
  "libc",
