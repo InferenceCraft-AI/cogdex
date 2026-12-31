@@ -47,19 +47,23 @@ impl BackendState {
 
 /// The backend starts the engine during setup, and is killed before it can stop it
 /// when the user quits while something is downloading or being read.
-fn stop_own_engine() {
+pub fn stop_own_engine() {
     if !OWN_ENGINE {
         return;
     }
     if let Some(binary) = managed_engine_binary() {
-        let _ = Command::new("pkill")
-            .args(["-TERM", "-f", &own_engine_pattern(&binary)])
-            .status();
+        stop_command(&binary, " serve$");
     }
 }
 
-/// Matches only the engine in Cogdex's own folder, by its full path.
-fn own_engine_pattern(binary: &Path) -> String {
+/// Stop a program by its full path, so nothing else with the same name is touched.
+pub fn stop_command(binary: &Path, arguments: &str) {
+    let _ = Command::new("pkill")
+        .args(["-TERM", "-f", &command_pattern(binary, arguments)])
+        .status();
+}
+
+fn command_pattern(binary: &Path, arguments: &str) -> String {
     let mut pattern = String::from("^");
     for c in binary.to_string_lossy().chars() {
         if c.is_ascii_punctuation() && c != '/' && c != '_' && c != '-' {
@@ -67,7 +71,7 @@ fn own_engine_pattern(binary: &Path) -> String {
         }
         pattern.push(c);
     }
-    pattern + " serve$"
+    pattern + arguments
 }
 
 /// SIGTERM the child's process group, wait ~3s, then SIGKILL. The backend is
@@ -530,14 +534,14 @@ pub fn ensure_backend(app: AppHandle, state: State<'_, BackendState>) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::own_engine_pattern;
+    use super::command_pattern;
     use std::path::Path;
 
     #[test]
     fn only_the_engine_in_cogdexs_folder_is_stopped() {
         let binary = Path::new("/Users/sam.a/Library/Application Support/Cogdex/engine/ollama");
         assert_eq!(
-            own_engine_pattern(binary),
+            command_pattern(binary, " serve$"),
             "^/Users/sam\\.a/Library/Application Support/Cogdex/engine/ollama serve$"
         );
     }

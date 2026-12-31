@@ -76,6 +76,15 @@ export function moveToApplications(): Promise<void> {
   return invoke("move_to_applications");
 }
 
+/** Removes the app and everything it saved, then quits. Only returns if that failed. */
+export async function uninstallCogdex(): Promise<void> {
+  try {
+    await invoke("uninstall_cogdex");
+  } catch (error) {
+    throw new Error(typeof error === "string" ? error : "Couldn’t uninstall Cogdex. Try again.");
+  }
+}
+
 export function copyDiagnostics(): Promise<void> {
   return invoke("copy_diagnostics");
 }

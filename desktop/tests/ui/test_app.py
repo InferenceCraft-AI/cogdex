@@ -38,6 +38,8 @@ window.__TAURI_INTERNALS__ = {
   unregisterCallback: () => {},
   invoke: async (cmd, args) => {
     if (cmd === 'plugin:event|listen') { (window.__listeners[args.event] ||= []).push(args.handler); return args.handler; }
+    (window.__invoked ||= []).push(cmd);
+    if (cmd === 'uninstall_cogdex') throw "Couldn't move Cogdex to the Trash, so nothing was deleted.";
     return ({ ensure_backend: { baseUrl: 'http://127.0.0.1:8742', token: 'demo', healthy: true },
       app_location: { needsMove: false }, system_info: { memoryTotalGb: 16, diskFreeGb: 200 },
       'plugin:notification|is_permission_granted': false })[cmd] ?? null;
@@ -332,6 +334,26 @@ def run():
             check("three files are announced as three", True)
             page.close()
 
+        def uninstalling():
+            page, _ = open_app()
+            nav(page, "Settings")
+            asked = lambda: page.evaluate("(window.__invoked || []).filter((c) => c === 'uninstall_cogdex').length")
+            page.get_by_role("button", name="Uninstall…").click()
+            dialog = page.get_by_role("alertdialog")
+            check("says documents stay", dialog.get_by_text("The files in your Cogdex folder stay").is_visible())
+            button = dialog.get_by_role("button", name="Uninstall")
+            check("needs the word typed", button.is_disabled())
+            page.keyboard.press("Enter")
+            check("Enter alone does nothing", asked() == 0)
+            dialog.get_by_role("button", name="Cancel").click()
+            check("Cancel uninstalls nothing", asked() == 0 and dialog.count() == 0)
+            page.get_by_role("button", name="Uninstall…").click()
+            page.keyboard.type("uninstall")
+            button.click()
+            page.get_by_text("so nothing was deleted").wait_for(timeout=5000)
+            check("asked once, and a failure is shown", asked() == 1)
+            page.close()
+
         def edge_states():
             for theme in ("light", "dark"):
                 page, _ = open_app(theme, state="empty")
@@ -353,7 +375,7 @@ def run():
 
         for scene in (screens, history_and_shortcuts, filters, saved_details, chats_and_asking,
                       popovers_and_review, faces, drag_and_drop,
-                      files_arriving_together, edge_states):
+                      files_arriving_together, uninstalling, edge_states):
             scenario(scene.__name__, scene)
         check(f"no console errors {errors[:3]}", not errors)
         browser.close()

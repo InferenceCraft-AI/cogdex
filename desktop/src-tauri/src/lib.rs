@@ -2,12 +2,14 @@ mod backend;
 mod diagnostics;
 mod location;
 mod system_info;
+mod uninstall;
 
 use backend::{ensure_backend, read_api_token, BackendState};
 use diagnostics::{copy_diagnostics, open_mailto};
 use location::{app_location, move_to_applications};
 use system_info::system_info;
 use tauri::Manager;
+use uninstall::uninstall_cogdex;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -25,7 +27,8 @@ pub fn run() {
             ensure_backend,
             move_to_applications,
             read_api_token,
-            system_info
+            system_info,
+            uninstall_cogdex
         ])
         .setup(|app| {
             let handle = app.handle().clone();
