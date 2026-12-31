@@ -140,7 +140,7 @@ def test_half_a_printed_id_is_finished() -> None:
 
 _POLICIES = {
     "/d/Renters_Insurance.pdf": "FERN RENTERS\nPolicyholder: Omar Cole\nPremium $140.10\n"
-    "SECTION I: C. Personal Property $18,000 74.95\nD. Loss of Use $8,000 Included",
+    "SECTION I: C. Personal Property $18,000 61.40\nD. Loss of Use $6,500 Included",
     "/d/Renters_Insurance_Nia.txt": "HARBOR RENTERS\nInsured: Nia Cole\nPersonal property: $26,000",
     "/d/Water_Bill.txt": "FERNWAY WATER\nPrevious Amount Due $90.10\nPayments Received -$90.10\nTotal Amount Due $88.20",
 }

@@ -147,7 +147,7 @@ def _the_amount(label: str, about: str, documents: dict[str, str]) -> tuple[str,
 
 
 def coverage(question: str, documents: dict[str, str]) -> Found | None:
-    """"C. Personal Property $20,000 74.95" is the limit and then its price. The model gave the price of the policy."""
+    """"C. Personal Property $18,000 61.40" is the limit and then its price. The model gave the price of the policy."""
     asks = _ASKS_COVERAGE.search(question)
     if not asks or re.search(r"\b(?:cost|premium|price|pay|deductible)\b", question, re.IGNORECASE):
         return None
