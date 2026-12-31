@@ -317,6 +317,7 @@ def test_the_users_ollama_settings_do_not_reach_the_apps_engine(tmp_path: Path, 
     assert env["OLLAMA_HOST"] == "127.0.0.1:8743"
     assert env["OLLAMA_MODELS"] == str(tmp_path / "models")
     assert "OLLAMA_CONTEXT_LENGTH" not in env
+    assert env["OLLAMA_NO_CLOUD"] == "1"
     assert runtime._engine_env(Settings(data_dir=tmp_path))["OLLAMA_CONTEXT_LENGTH"] == "512"
 
 

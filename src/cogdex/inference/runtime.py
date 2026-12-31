@@ -116,6 +116,8 @@ def _engine_env(settings: Settings) -> dict[str, str]:
     if settings.own_engine:
         # Set for the user's own Ollama, not for this one.
         env = {name: value for name, value in env.items() if not name.startswith("OLLAMA_")}
+        # Otherwise it asks ollama.com for suggested models every few hours.
+        env["OLLAMA_NO_CLOUD"] = "1"
     env["OLLAMA_MODELS"] = str(settings.resolved_models_dir)
     host = settings.ollama_base_url.replace("https://", "").replace("http://", "")
     env["OLLAMA_HOST"] = host

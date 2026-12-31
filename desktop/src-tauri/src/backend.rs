@@ -187,6 +187,8 @@ fn start_engine_binary(binary: &Path) -> Option<Child> {
                 cmd.env_remove(name);
             }
         }
+        // Otherwise it asks ollama.com for suggested models every few hours.
+        cmd.env("OLLAMA_NO_CLOUD", "1");
     }
     cmd.arg("serve")
         .current_dir(binary.parent().unwrap_or(binary))
