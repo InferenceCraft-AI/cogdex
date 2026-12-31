@@ -91,7 +91,7 @@ def _from_label(text: str, path: str) -> tuple[str, date] | None:
     match = _DOB_LABEL.search(text)
     if not match:
         return None
-    parsed = dates_in(text[match.end() : match.end() + 48])
+    parsed = dates_in(text[match.end() : match.end() + 48], document=text)
     if not parsed:
         return None
     given = _GIVEN.search(text)

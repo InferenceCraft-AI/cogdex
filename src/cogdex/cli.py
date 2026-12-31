@@ -10,12 +10,13 @@ from rich.table import Table
 
 from cogdex.agent import Agent
 from cogdex.config import get_settings
-from cogdex.db.connection import Database, connect
+from cogdex.db.connection import Database, scrub
+from cogdex.erase import clear_logs, forget_documents, forget_everything
 from cogdex.inference.ollama import OllamaError
 from cogdex.memory.episodic import EpisodicMemory, Fact
 from cogdex.memory.semantic import SemanticMemory
 from cogdex.setup.wizard import run_setup
-from cogdex.sync.worker import current_sync_dir, run_sync_worker
+from cogdex.sync.worker import current_sync_dir, reread_all, resume_sync, run_sync_worker
 
 console = Console()
 
@@ -85,8 +86,9 @@ def cmd_reindex(args: argparse.Namespace) -> None:
     settings = get_settings()
     settings.ensure_dirs()
 
-    # Clearing and re-ingesting share one transaction: Database only commits on a
-    # clean exit, so a failure part-way leaves the old index intact.
+    # With a path, clearing and re-ingesting share one transaction: Database only
+    # commits on a clean exit, so a failure part-way leaves the old index intact.
+    # Without one, each file replaces its own earlier reading.
     with _database(settings) as conn:
         path = args.path or current_sync_dir(conn, settings)
         semantic = SemanticMemory(conn, settings)
@@ -99,13 +101,17 @@ def cmd_reindex(args: argparse.Namespace) -> None:
             console.print("Cancelled. Nothing changed.")
             return
 
-        removed = semantic.clear_index()
-        console.print(f"Cleared {removed} document(s). Re-reading {path} …")
+        console.print(f"Re-reading {path} …")
         try:
-            count = semantic.ingest_path(path)
+            if args.path:
+                semantic.clear_index()
+                count = semantic.ingest_path(path)
+            else:
+                resume_sync(conn)
+                _, count = reread_all(conn, settings)
         except (FileNotFoundError, ValueError, RuntimeError, OllamaError) as exc:
             console.print(str(exc), style="red")
-            console.print("Rolled back; the previous index is untouched.", style="yellow")
+            console.print("Your documents are still indexed as before.", style="yellow")
             sys.exit(1)
 
     console.print(f"Indexed {count} chunks from {path}")
@@ -154,20 +160,17 @@ def cmd_reset(args: argparse.Namespace) -> None:
             console.print("Cancelled. Nothing changed.")
             return
 
-        for name in tables:
-            conn.execute(f'DELETE FROM "{name}"')
+        (forget_documents if args.index else forget_everything)(conn, settings)
 
-    # VACUUM cannot run inside a transaction, so it needs its own connection
-    # after the block above has committed.
-    reclaimed = connect(settings.resolved_db_path)
-    try:
-        reclaimed.execute("VACUUM")
-    finally:
-        reclaimed.close()
+    # Its own connection: VACUUM cannot run inside the transaction above.
+    scrub(settings.resolved_db_path)
+    if not args.index:
+        clear_logs(settings)
 
     console.print(f"Cleared {total} row(s) from {len(tables)} table(s).")
     if not args.index:
-        console.print("Facts are gone too. Re-add documents with: cogdex reindex")
+        console.print("Facts are gone too.")
+    console.print("The sync folder is not read again until you run: cogdex reindex")
 
 
 def cmd_sync(args: argparse.Namespace) -> None:

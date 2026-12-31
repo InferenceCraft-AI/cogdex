@@ -26,6 +26,9 @@ Supported types:
 | PDF           | `.pdf`                                                | Text layer, else Apple Vision OCR |
 | Images        | `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff`, `.heic`, `.heif` | Apple Vision OCR                  |
 | Word and docs | `.doc`, `.docx`, `.rtf`, `.odt`                        | macOS `textutil`                  |
+| Spreadsheets  | `.xlsx`, `.csv`, `.tsv`                               | One line per row, with column names |
+| Slides        | `.pptx`                                               | Text, tables and speaker notes    |
+| Emails, pages | `.eml`, `.html`, `.htm`                               | Text; email attachments are named, not read |
 
 Word, RTF, and OpenDocument files go through `/usr/bin/textutil`, which ships with
 macOS, so they cost no extra dependency. This covers legacy `.doc` too — the Word 97
@@ -55,27 +58,20 @@ clearer image of the same page, or store the correct value as a [fact](#store-fa
 
 ### Rebuilding the index
 
-Ingest is incremental and never removes anything, so deleted or renamed files linger
-in the index. To rebuild from scratch:
+`ingest` is incremental and never removes anything. To read everything again:
 
 ```bash
-uv run cogdex reindex              # clears the index, re-reads the sync folder
-uv run cogdex reindex ~/Documents  # rebuild from somewhere else instead
+uv run cogdex reindex              # reads every known document again
+uv run cogdex reindex ~/Documents  # index only this folder instead
 uv run cogdex reindex --yes        # skip the confirmation prompt
 ```
 
-```
-Cleared 9 document(s). Re-reading /Users/you/Documents/Cogdex_Sync …
-Indexed 36 chunks from /Users/you/Documents/Cogdex_Sync
-```
+Without a path, each document replaces its own earlier reading. One that cannot be
+read now (a damaged file, a disk that is not connected) keeps what was read before,
+and if the sync folder is missing or empty nothing changes. Facts are kept.
 
-Two things to know. Your stored facts survive — only `documents` and `chunks` are
-cleared. And the rebuild is scoped to the path you give it, so anything previously
-ingested from outside that folder disappears from the index; re-add it with
-`cogdex ingest`.
-
-The clear and the re-ingest run in one transaction. If Ollama dies halfway through,
-the whole thing rolls back and your old index is still there rather than half-built.
+With a path, the index is cleared first, so documents from anywhere else are dropped.
+That runs in one transaction: if it fails, your old index is still there.
 
 Reach for `reindex` after changing `COGDEX_CHUNK_SIZE`, swapping embedding models, or
 improving OCR handling — anything where the existing chunks were built by older code.
@@ -109,8 +105,11 @@ Permanently delete 47 row(s)? [y/n] (n):
 ```
 
 The schema and your recorded embedding dimension survive, so the database stays
-usable — `cogdex reindex` afterwards rebuilds from the sync folder. A `VACUUM` runs
-at the end, so the file on disk actually shrinks instead of staying at its old size.
+usable. The search tables are rebuilt and the file is compacted, so the deleted text is
+no longer in it. A full reset also empties the logs, which can name files.
+
+The files in your sync folder stay, and Cogdex stops reading the folder until you ask
+for it: `cogdex reindex`, `cogdex sync`, or **Read my folder again** in the app.
 
 Deleting the files by hand does the same job more bluntly, and is the only option if
 the database is corrupt enough that the CLI cannot open it:
@@ -184,9 +183,13 @@ uv run cogdex sync
 Watches `~/Documents/Cogdex_Sync`. New or modified files are queued in
 `sync_jobs` and indexed in the background. A file that cannot be read does not
 stall the queue. Cogdex records why, announces it once, and lists it under
-**Memory & Index → Files** in **Couldn’t read** until the file is fixed or
+**Documents** in **Couldn’t read** until the file is fixed or
 removed. That includes a PDF that needs a password, a damaged file, a file with
 no readable text, and types such as Excel that it cannot open yet.
+
+Renaming or moving a file inside the folder keeps the details saved from it. Deleting
+a file removes them. If the whole folder goes missing or is unexpectedly empty,
+Cogdex removes nothing and says so under **Documents**.
 
 Check the queue at any time:
 

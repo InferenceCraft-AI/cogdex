@@ -7,7 +7,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from cogdex.extract import ExtractedField, Extraction, extract
+from cogdex.extract import KIND_LABELS, ExtractedField, Extraction, extract
+from cogdex.insurance import KIND_LABELS as INSURANCE_KINDS
 from cogdex.memory.episodic import DOC_SOURCE, EpisodicMemory, Fact
 
 
@@ -118,10 +119,51 @@ def pending_under(conn: sqlite3.Connection, root: Path) -> list[Review]:
     return matched
 
 
+# Raise this when ``extract`` learns to read more, so documents read by an older
+# version are looked at again.
+DETAILS_VERSION = "3"
+_DETAILS_KEY = "details_version"
+
+
+def _offer_new_details(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review]:
+    """After an update, offer what this version finds and the last one did not.
+
+    Once per version, so a detail left out on purpose is not asked about forever.
+    What was already confirmed keeps the value it was confirmed with.
+    """
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (_DETAILS_KEY,)).fetchone()
+    if row and row[0] == DETAILS_VERSION:
+        return []
+    offered: list[Review] = []
+    for item in list_reviews(conn, status=None):
+        text = documents.get(item.path)
+        if text is None:
+            continue
+        found = extract(item.path, text)
+        if found is None:
+            continue
+        if item.status != "pending":
+            # Turned down or saved, it comes back only with something new to check.
+            had = {f.predicate: f.object for f in item.fields}
+            if all(f.predicate in had for f in found.fields):
+                continue
+            kept = tuple(
+                ExtractedField(f.predicate, had.get(f.predicate, f.object)) for f in found.fields
+            )
+            found = Extraction(found.path, found.kind, found.subject or item.subject, kept)
+        review = upsert(conn, found)
+        if review:
+            offered.append(review)
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (_DETAILS_KEY, DETAILS_VERSION)
+    )
+    return offered
+
+
 def backfill(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review]:
     """Queue reviews for indexed documents that have never been confirmed."""
     known = {row["path"] for row in conn.execute("SELECT path FROM reviews")}
-    created: list[Review] = []
+    created: list[Review] = _offer_new_details(conn, documents)
     for path, text in documents.items():
         if path in known:
             continue
@@ -129,6 +171,37 @@ def backfill(conn: sqlite3.Connection, documents: dict[str, str]) -> list[Review
         if review:
             created.append(review)
     return created
+
+
+_INSURANCE_KIND = "insurance kind"
+_POLICY_DETAILS = {"member id", "group number", "policy number", "policy ends"}
+
+
+def _named_for_policy(kind: str, fields: list[ExtractedField]) -> list[ExtractedField]:
+    """"policy number" → "car insurance policy number": say which document it is from.
+
+    A person has several policies. Saved under the bare label, the car policy's
+    number would replace the home policy's, or sit beside the wrong kind.
+    """
+    if kind in ("passport", "visa", "licence", "approval"):
+        # Likewise a visa's expiry must not replace, or pass for, the passport's.
+        return [
+            ExtractedField(f"{KIND_LABELS[kind].lower()} {f.predicate.strip()}", f.object)
+            if f.predicate.strip() in ("date of expiry", "date of issue", "start date")
+            else f
+            for f in fields
+        ]
+    if kind != "renters" and kind not in INSURANCE_KINDS:
+        return fields
+    typed = (f.object.strip() for f in fields if f.predicate.strip() == _INSURANCE_KIND)
+    policy = (next(typed, "") or KIND_LABELS[kind]).lower()
+    return [
+        ExtractedField(f"{policy} {f.predicate.strip()}", f.object)
+        if f.predicate.strip() in _POLICY_DETAILS
+        else f
+        for f in fields
+        if f.predicate.strip() != _INSURANCE_KIND
+    ]
 
 
 def confirm(
@@ -150,7 +223,7 @@ def confirm(
 
     memory = EpisodicMemory(conn)
     saved: list[dict] = []
-    for field in fields:
+    for field in _named_for_policy(review.kind, fields):
         predicate = field.predicate.strip()
         value = field.object.strip()
         if not predicate or not value:
@@ -168,6 +241,12 @@ def confirm(
         saved.append(
             {"id": fact_id, "subject": about, "predicate": predicate, "object": value}
         )
+    if saved:
+        # Saved again as "Maya Elena Rivera", it must not leave a second "Maya".
+        labels = {item["predicate"] for item in saved}
+        if "full name" in labels:
+            labels.add("given names")
+        memory.forget_other_names(review.path, about, labels)
 
     conn.execute(
         """

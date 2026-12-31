@@ -83,7 +83,7 @@ Everything runs on the machine. Documents are chunked and embedded into SQLite; 
 |---------|----------|
 | `chat` | Interactive REPL; in-process history; prints computed citations |
 | `ingest <path>` | Index file or directory tree |
-| `reindex [path]` | Clear documents/chunks, re-ingest (keeps facts); confirm unless `--yes` |
+| `reindex [path]` | Read every document again (keeps facts); a path replaces the index; confirm unless `--yes` |
 | `reset` / `reset --index` | Wipe resettable tables, or index only; then `VACUUM` |
 | `remember` / `facts` / `forget` | Episodic fact CRUD |
 | `db [table]` | Table overview / row dump |
@@ -100,7 +100,7 @@ Everything runs on the machine. Documents are chunked and embedded into SQLite; 
 | `POST` | `/ask` | yes | Answer + citations + source chunks (+ optional history) |
 | `POST` | `/ingest` | yes | Index a path |
 | `GET` | `/documents` | yes | Indexed docs + chunk counts |
-| `POST` | `/reindex` | yes | Clear index + re-ingest |
+| `POST` | `/reindex` | yes | Read every document again |
 | `DELETE` | `/index` | yes | Clear documents/chunks only |
 | `GET`/`POST` | `/facts` | yes | List / store |
 | `DELETE` | `/facts/{id}`, `/facts` | yes | Delete one / all |
@@ -165,8 +165,9 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
 |------|------------|----------------------|
 | Plain text | `.txt`, `.md`, `.markdown` | UTF-8 |
 | PDF | `.pdf` | PDFium text layer; else rasterize @ 300 DPI → Apple Vision OCR |
-| Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff` | Apple Vision (`ocrmac`) |
+| Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff`, `.heic`, `.heif` | Apple Vision; values are put back beside their labels (`scan.py`) |
 | Office | `.doc`, `.docx`, `.rtf`, `.odt` | `/usr/bin/textutil -convert txt` (no OCR fallback) |
+| Spreadsheets, slides, email, web | `.xlsx`, `.csv`, `.tsv`, `.pptx`, `.eml`, `.html`, `.htm` | Standard library only (`office.py`) |
 
 Flow for a file:
 

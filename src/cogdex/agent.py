@@ -1,11 +1,12 @@
+import calendar
 import re
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import birthdays, expiry, insurance, people, taxform, travel
+from cogdex import accounts, addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, labelled, office, people, places, taxform, travel
 from cogdex.config import Settings, get_settings
-from cogdex.dates import dates_in, plausible_dates, reference_block
+from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
 from cogdex.memory.episodic import EpisodicMemory
 from cogdex.memory.semantic import (
@@ -116,6 +117,10 @@ _HAS_RX = re.compile(
 # sentinel is replaced: a draft may legitimately say "I don't know if I can come".
 _BARE_NO_ANSWER = re.compile(r"^\s*I (?:do not|don't) know\.?\s*$", re.IGNORECASE)
 NOT_FOUND_REPLY = "I couldn't find that in your indexed documents."
+SPREADSHEET_REPLY = (
+    "That needs every row of {name}, and I can only look up a few rows at a time. "
+    "Open the file to be sure. I can find a single entry in it if you tell me which one."
+)
 
 # Small models ignore the greeting exception once retrieved documents sit in the
 # prompt ("How are you" got "I am functioning within normal parameters"), so small
@@ -431,6 +436,28 @@ _ANSWER_LABEL = re.compile(r"^\W*(?:final )?answer\W*:\W*", re.IGNORECASE | re.M
 _SHOWS_WORKING = re.compile(r"<document\b|\bcontext\b|\bDATE REFERENCE\b|\bKNOWN FACTS\b", re.IGNORECASE)
 
 
+_OPENER = re.compile(
+    r"^(?:based on|according to) (?:the|your) (?:(?:provided|given|indexed|available) )?"
+    r"(?:documents?|context|information|records?)(?: provided)?,\s*(?=\S)",
+    re.IGNORECASE,
+)
+
+
+# "The user is asking for Maya's licence." says nothing, and is not the answer.
+_RESTATES = re.compile(
+    r"^\W*(?:the user|the question|you)\s+(?:is|are|has|have|wants?|asks?|asked)\b[^\n]*?"
+    r"(?:(?<!\bDr)(?<!\bMr)(?<!\bMs)[.!?](?=\s)|\n)\s*(?=\S)",
+    re.IGNORECASE,
+)
+
+
+def _without_opener(answer: str) -> str:
+    """Drop "Based on the provided documents,": the source is shown under the answer."""
+    bare = _RESTATES.sub("", answer, count=1)
+    bare = _OPENER.sub("", bare, count=1)
+    return bare if bare == answer or not bare else bare[0].upper() + bare[1:]
+
+
 def _without_working(answer: str) -> str:
     labels = list(_ANSWER_LABEL.finditer(answer))
     if not labels or not _SHOWS_WORKING.search(answer[: labels[-1].start()]):
@@ -451,6 +478,83 @@ def _name_the_owner(answer: str, question: str) -> str:
     return _THE_USERS.sub(f"{names.pop()}'s", answer) if len(names) == 1 else answer
 
 
+# Saved details sent with a question. About 15 tokens each, so a small part of the
+# model's 8K window; ten was fewer than one family's passports hold.
+MAX_PROMPT_FACTS = 40
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 2}
+
+
+def _alike(word: str, words: set[str]) -> bool:
+    """The same word, or another form of it: "allergy" and "allergic"."""
+    return word in words or (len(word) > 4 and any(w[:5] == word[:5] for w in words))
+
+
+def facts_for(question: str, facts: list[dict]) -> list[dict]:
+    """The saved details to show the model: ones the question is about first.
+
+    ``facts`` come newest first, which decides between equally relevant ones.
+    """
+    asked = _words(question)
+
+    def relevance(fact: dict) -> int:
+        about = sum(_alike(w, asked) for w in _words(str(fact.get("predicate") or "")))
+        named = any(_alike(w, asked) for w in _words(str(fact.get("subject") or "")))
+        return about + 2 * named
+
+    return sorted(facts, key=relevance, reverse=True)[:MAX_PROMPT_FACTS]
+
+
+def _holds(text: str, value: str) -> bool:
+    return bool(re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text, re.IGNORECASE))
+
+
+def _given_names(subject: str) -> set[str]:
+    """First word of each name: {"sam", "maya"} for "Sam Rivera and Maya Rivera"."""
+    firsts = (
+        re.sub(r"^(?:the|our|my)\s+", "", part.strip())
+        for part in re.split(r"\band\b|&|,", subject.casefold())
+    )
+    return {found[0] for part in firsts if (found := re.findall(r"[^\W\d_]+", part))}
+
+
+def someone_elses_fact(
+    question: str, answer: str, facts: list[dict], chunks: list[dict]
+) -> bool:
+    """True when "Leo's shoe size" was answered with the one saved for Sam.
+
+    Only for a value no document holds; answers from documents have their own checks.
+    """
+    if is_relation_question(question):
+        return False
+    asked = set(re.findall(r"[^\W\d_]+", question.casefold()))
+    named = {n for fact in facts for n in _given_names(str(fact.get("subject") or ""))} & asked
+    documents = " ".join(chunk["content"] for chunk in chunks)
+    wrong = False
+    for fact in facts:
+        value = str(fact.get("object") or "").strip()
+        if len(value) < 2 or _holds(question, value) or not _holds(answer, value):
+            continue
+        if _holds(documents, value):
+            continue
+        # "car" in "our car insurance number" is the kind of number, not its owner.
+        others = named - _words(str(fact.get("predicate") or ""))
+        if not others or others & _given_names(str(fact.get("subject") or "")):
+            return False
+        wrong = True
+    return wrong
+
+
+def _prints(text: str, value: str) -> bool:
+    """Whether ``text`` has ``value``: "W1234 56789" however it is spaced, or a date in any form."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) and value in {d.isoformat() for d in plausible_dates(text)}:
+        return True
+    spaced = r"\s*".join(re.escape(char) for char in re.sub(r"\s+", "", value))
+    return bool(re.search(rf"(?<!\w){spaced}(?!\w)", text, re.IGNORECASE))
+
+
 def from_memory(answer: str, facts: list[dict], chunks: list[dict], question: str = "") -> bool:
     """True when the answer repeats a saved fact that no retrieved document holds.
 
@@ -461,11 +565,13 @@ def from_memory(answer: str, facts: list[dict], chunks: list[dict], question: st
     for fact in facts:
         value = str(fact.get("object") or "").strip()
         # "green" in "Ingrid's green card" came from the question, not from a memory.
-        if not value or re.search(rf"(?<!\w){re.escape(value)}(?!\w)", question, re.IGNORECASE):
+        # A single letter, like "M" for sex, turns up in "I'm".
+        if len(value) < 2 or _holds(question, value):
             continue
-        if re.search(rf"(?<!\w){re.escape(value)}(?!\w)", answer, re.IGNORECASE) and (
-            value.lower() not in documents
-        ):
+        # Whose document it is does not say where the figure came from.
+        if "name" in str(fact.get("predicate") or "") and not re.search(r"\bnames?\b|\bwho", question, re.I):
+            continue
+        if _holds(answer, value) and value.lower() not in documents:
             return True
     return False
 
@@ -487,11 +593,51 @@ def _history_without_failed_lookups(
     return cleaned
 
 
+def _without_unanswered_clarify(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Drop the closing "Which insurance do you mean…?" turns and what led to them."""
+    kept = list(history)
+    while kept and kept[-1]["role"] == "assistant" and kept[-1]["content"].startswith(
+        insurance.CLARIFY_PREFIX
+    ):
+        kept.pop()
+        if kept and kept[-1]["role"] == "user":
+            kept.pop()
+    return kept
+
+
 _HOW_LONG_VALID = re.compile(r"\bhow long\b.*\b(?:valid|good|last)\b", re.IGNORECASE)
-_ASKS_ADDRESS = re.compile(r"\baddress\b(?!\s+book)|\bwhere do(?:es)?\b.*\blive\b", re.IGNORECASE)
-_NOT_POSTAL = re.compile(r"\b(?:e-?mail|web|ip)\b", re.IGNORECASE)
+_COMPARES_ROWS = re.compile(
+    r"\b(?:largest|biggest|highest|lowest|smallest|cheapest|most|least|fewest|longest|shortest|"
+    r"maximum|minimum|average|mean|median|sum|add up|adds up|altogether|in total|how many|count)\b",
+    re.IGNORECASE,
+)
+_ASKS_WHEN_IT_ENDS = re.compile(
+    r"\b(?:expir\w*|ends?|ended|valid|renew\w*|run(?:s|ning)? out|laps\w*|"
+    r"still (?:active|current|good|in force))\b",
+    re.IGNORECASE,
+)
+_BORN_WHERE = re.compile(r"^\W*where (?:was|were|is) (.+?) born\b", re.IGNORECASE)
 _ASKS_BIRTHPLACE = re.compile(r"\bwhere (?:was|were|is)\b.*\bborn\b|\bplace of birth\b", re.IGNORECASE)
 _LENGTH = re.compile(r"\b(\d{1,2}) years?(?:,| and)? (\d{1,2}) months?\b", re.IGNORECASE)
+
+
+def printed_in(answer: str, text: str, question: str = "") -> bool:
+    """True when ``text`` prints every number and name that ``answer`` adds."""
+
+    def numbers(value: str) -> set[str]:
+        value = re.sub(r"(?<=\d)([.,]) (?=\d{3}\b)", r"\1", value)
+        runs = re.findall(r"\d[\d.,\u00a0]*", value)
+        # "2,670" for a printed "2.670", and "16" for the day in "4/16/2013".
+        return {re.sub(r"\D", "", re.sub(r"[.,]00?$", "", run.rstrip("., "))).lstrip("0") for run in runs}
+
+    source = f"{text}\n{question}"
+    words = {word.casefold() for word in re.findall(r"[^\W\d_]{3,}", source)}
+    months = {calendar.month_name[i].casefold() for i in range(1, 13)}
+    names = {
+        word.casefold()
+        for word in re.findall(r"(?<![.!?:*\n] )(?<!^)\b[A-Z][^\W\d_]{2,}", answer)
+    }
+    return numbers(answer) <= numbers(source) | {""} and names <= words | months
 
 
 def _unsupported_length(answer: str, chunks: list[dict]) -> bool:
@@ -529,7 +675,7 @@ def _memory_fact_answer(
     tokens = {t.casefold() for t in person_tokens(question)}
     if not tokens:
         return None
-    q = question.casefold()
+    q = question.casefold().replace("license", "licence")
     owners = relation_owners(question)
     best: dict | None = None
     best_rank = 0
@@ -555,6 +701,9 @@ def _memory_fact_answer(
         else:
             continue
         if rank <= best_rank:
+            continue
+        # "Visa number" is not the answer to "visa control number".
+        if any(word in q and word not in predicate for word in ("control number", "receipt number")):
             continue
         # Label must be asked about: "ssn", "fav color", …
         label_words = [w for w in re.split(r"[^a-z0-9]+", predicate) if w]
@@ -596,15 +745,15 @@ class Agent:
         *,
         history: list[dict[str, str]] | None = None,
         chunks: list[dict] | None = None,
+        notes: dict[str, str] | None = None,
     ) -> tuple[str, list[dict], list[dict]]:
+        """``notes`` maps a source path to a line to add to its first block."""
+        notes = dict(notes or {})
         if chunks is None:
             chunks = self.semantic.search(_with_prior_question(question, history))
         facts = self.episodic.recall()
-
-        # Each block is fenced and tagged with its file at both ends. A bare header
-        # is not enough: several passports produce near-identical blocks, and the
-        # model drifts onto a neighbour's filename when citing.
-        facts_block = self.episodic.format_for_prompt(facts[:10])
+        shown = facts_for(_with_prior_question(question, history), facts)
+        facts_block = self.episodic.format_for_prompt(shown)
 
         # The model has no clock; without this it cannot compute ages or expiry.
         # Local wall-clock date, not UTC: "how old am I" means today where the user is.
@@ -639,9 +788,18 @@ class Agent:
             # Resolved dates sit inside the block they came from. A single list
             # covering every document reads as a pool of interchangeable dates, and
             # the model answers "when does my visa expire" with a passport's expiry.
-            dates = reference_block(body, now)
+            # An excerpt may not say which country it is from; the rest may.
+            whole_text = None
+            if source and order_unclear(body):
+                whole_text = "\n".join(
+                    c["content"] for c in self.semantic.chunks_for([source], limit=100)
+                )
+            dates = reference_block(body, now, document=whole_text)
             if dates:
                 body = f"{body}\n\n{dates}"
+            note = notes.pop(source, None)
+            if note:
+                body = f"{note}\n\n{body}"
             blocks.append(f'<document source="{name}">\n{body}\n</document>')
         context = "\n\n".join(blocks)
 
@@ -666,8 +824,10 @@ class Agent:
     ) -> dict:
         turns = _trim_history(history)
 
-        chitchat = small_talk_reply(question, fresh=not turns) or clock_reply(
-            question, datetime.now().astimezone()
+        chitchat = (
+            small_talk_reply(question, fresh=not turns)
+            or clock_reply(question, datetime.now().astimezone())
+            or meaning_reply(question)
         )
         if chitchat:
             return {
@@ -685,8 +845,23 @@ class Agent:
         last_reply = next(
             (m["content"] for m in reversed(turns) if m.get("role") == "assistant"), ""
         )
+        moved_on = False
         if last_reply.startswith(insurance.CLARIFY_PREFIX):
-            prompt_question = _with_prior_question(question, turns)
+            # Asked twice, the message just before is "mine", not the question.
+            original = next(
+                (
+                    m["content"]
+                    for m in reversed(turns)
+                    if m["role"] == "user" and insurance.asks_about_insurance(m["content"])
+                ),
+                "",
+            )
+            if insurance.answers_clarify(question, original):
+                prompt_question = insurance.name_the_number(
+                    f"{original}\n{question}" if original else _with_prior_question(question, turns)
+                )
+            else:
+                moved_on = True
         if last_reply.startswith(people.CLARIFY_PREFIX) or last_reply.startswith(
             people.WHOSE_PREFIX
         ):
@@ -707,7 +882,7 @@ class Agent:
                 question, last_reply, prior
             ) or people.confirmed_whose_question(question, last_reply, prior)
             if confirmed:
-                prompt_question = confirmed
+                prompt_question = expand_abbreviations(confirmed)
                 people_resolved = True
             elif last_reply.startswith(people.WHOSE_PREFIX) and not _is_new_question(question):
                 # "me" / "mine" is not a name on the list. Asking the model
@@ -760,10 +935,49 @@ class Agent:
                 "facts_used": [],
             }
 
+        if scoped:
+            by_source: dict[str, list[str]] = {}
+            for chunk in scoped:
+                by_source.setdefault(chunk["source_path"], []).append(chunk["content"])
+            cards = {source: "\n".join(parts) for source, parts in by_source.items()}
+            listed = insurance.member_ids(prompt_question, cards)
+            if listed:
+                reply, paths = listed
+                return {
+                    "question": question,
+                    "answer": reply,
+                    "citations": [Path(path).name for path in paths],
+                    "sources": self.semantic.chunks_for(paths),
+                    "facts_used": [],
+                }
+            reworded = insurance.member_id_instead(prompt_question, list(cards.values()))
+            if reworded:
+                result = self.ask(
+                    reworded,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    history=_without_unanswered_clarify(turns),
+                )
+                # Say so only over a number that was read, not over "not found".
+                if result["citations"] and re.search(r"\d", result["answer"]):
+                    result["answer"] = f"{insurance.MEMBER_ID_INSTEAD}\n\n{result['answer']}"
+                return {**result, "question": question}
+
         documents = self.semantic.document_texts()
         prompt_question = people.name_the_spouse(prompt_question, documents)
-        prompt_question = people.name_the_spouse(prompt_question, documents)
         memory_subjects = [f["subject"] for f in self.episodic.recall()]
+        known = people.known_given_names(documents) | people.memory_subjects_as_names(memory_subjects)
+        # "Baos passport", "Lukass passport". Other names are recognised as they are.
+        prompt_question = re.sub(
+            r"\b([A-Za-z]{3}|[A-Za-z]{2,}s)s\b(?!['\u2019])",
+            lambda m: f"{m[1]}'s" if m[1].casefold() in known and m[0].casefold() not in known else m[0],
+            prompt_question,
+        )
+        if not people_resolved:
+            prompt_question = about_the_same_person(prompt_question, turns, known)
+        if moved_on:
+            # The insurance question was dropped, so it must not steer this one.
+            turns = _without_unanswered_clarify(turns)
         name_check = people.clarify_or_unknown(
             prompt_question,
             documents,
@@ -778,7 +992,9 @@ class Agent:
                 "facts_used": [],
             }
 
-        whose = None if people_resolved else people.clarify_whose(prompt_question, documents)
+        whose = None if people_resolved else people.clarify_whose(
+            _as_if_mine(prompt_question, known), documents
+        )
         if whose:
             return {
                 "question": question,
@@ -791,6 +1007,63 @@ class Agent:
         remembered = self._remembered_identifier(prompt_question)
         if remembered:
             return {"question": question, **remembered}
+
+        account = accounts.answer(prompt_question, documents, known)
+        if account:
+            reply, paths = account
+            return {
+                "question": question,
+                "answer": reply,
+                "citations": [Path(path).name for path in paths],
+                "sources": self.semantic.chunks_for(paths),
+                "facts_used": [],
+            }
+
+        read = addresses.answer(prompt_question, documents) or admission.answer(
+            prompt_question, documents
+        )
+        if read:
+            reply, files, caution = read
+            return {
+                "question": question,
+                "answer": "\n\n".join(part for part in (reply or NOT_FOUND_REPLY, caution) if part),
+                "citations": files,
+                "sources": self.semantic.chunks_for(
+                    [path for path in documents if Path(path).name in files]
+                ),
+                "facts_used": [],
+            }
+
+        tax_result = taxform.named_result(prompt_question, documents) or taxform.result_answer(
+            prompt_question, [{"source_path": p, "content": t} for p, t in documents.items()]
+        )
+        if tax_result:
+            reply, path = tax_result
+            return {
+                "question": question,
+                "answer": reply,
+                "citations": [Path(path).name],
+                "sources": self.semantic.chunks_for([path]),
+                "facts_used": [],
+            }
+
+        # Scoped to the kind of insurance asked about, when it was one.
+        in_scope = {c.get("source_path") for c in scoped} if scoped is not None else None
+        labelled_reply = labelled.answer(
+            _BORN_WHERE.sub(r"What is \1 place of birth", prompt_question),
+            {p: t for p, t in documents.items() if in_scope is None or p in in_scope},
+            known,
+            self.episodic.saved_from_documents(),
+        )
+        if labelled_reply:
+            reply, paths = labelled_reply
+            return {
+                "question": question,
+                "answer": f"{reply}\n\n{note}" if note else reply,
+                "citations": [Path(path).name for path in paths],
+                "sources": self.semantic.chunks_for(paths),
+                "facts_used": [],
+            }
 
         # After a name clarify, never fold the unresolved "May …" ask back into
         # search — "yes" uses the rewritten question; "what"/"fix it" stand alone.
@@ -817,13 +1090,22 @@ class Agent:
         if _HOW_LONG_VALID.search(asked):
             asked = f"{asked} State the date it is valid until."
         # The smaller model stops at the city unless the parts are spelled out.
-        if _ASKS_ADDRESS.search(asked) and not _NOT_POSTAL.search(asked):
+        if addresses.asks(asked):
             asked = f"{asked} Give the full address, starting with the street number."
         elif _ASKS_BIRTHPLACE.search(asked):
             asked = f"{asked} Name the hospital if a document gives one, and the city."
         elif asks_tax_result:
             asked = f"{asked} State the tax refund amount, or the amount owed if there is no refund."
-        user_block, chunks, facts = self.build_prompt(asked, history=turns, chunks=chunks)
+        policy_ends: dict[str, str] = {}
+        if _ASKS_WHEN_IT_ENDS.search(asked):
+            for source in {c["source_path"] for c in chunks if c.get("source_path")}:
+                ends = expiry.unlabelled_policy_end(documents.get(source, ""))
+                if ends:
+                    policy_ends[source] = f"This policy ends on {ends:%-d %B %Y}."
+        user_block, chunks, facts = self.build_prompt(
+            asked, history=turns, chunks=chunks, notes=policy_ends
+        )
+        shown_facts = facts_for(_with_prior_question(asked, turns), facts)
         # Prior "I couldn't find that" / "I don't know who…" turns make the model
         # echo not-found even when Memory has the answer. Drop those for generation.
         model_history = _history_without_failed_lookups(turns)
@@ -834,8 +1116,22 @@ class Agent:
             max_tokens=max_tokens,
             temperature=temperature,
         )
-        answer = _name_the_owner(_without_working(answer), prompt_question)
-        answered = not _NO_ANSWER.search(answer.lower())
+        # "Ximena was born in Puebla.\n\nI do not know the name of the hospital."
+        answer = re.sub(r"(?<=\S)\n+I do not know\b[^\n]*\s*$", "", answer.rstrip())
+        answer = _name_the_owner(_without_opener(_without_working(answer)), prompt_question)
+        answered = not _NO_ANSWER.search(answer.lower()) and not addresses.is_not_one(
+            prompt_question, answer
+        )
+        if answered:
+            answer = brevity.shortened(prompt_question, answer)
+            backed = self._backed_up(prompt_question, answer, chunks, shown_facts, documents)
+            answered = backed is not None
+            answer = backed or answer
+        if not answered and scoped is None:
+            second = self._second_look(asked, search_query, chunks, max_tokens, temperature)
+            if second:
+                answer, chunks = second
+                answered = True
         memory_hit = _memory_fact_answer(prompt_question, facts)
         if not answered:
             # The glasses file was in context; the model still wrote "not found".
@@ -860,7 +1156,10 @@ class Agent:
             # "Arjun Dominic's number" is not an answer to "Dominic's number".
             answer, citations, note = NOT_FOUND_REPLY, [], None
             answered = False
-        elif from_memory(answer, facts[:10], chunks, prompt_question):
+        elif someone_elses_fact(prompt_question, answer, shown_facts, chunks):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+            answered = False
+        elif from_memory(answer, shown_facts, chunks, prompt_question):
             citations = [MEMORY_CITATION]
         else:
             citations = cite(answer, chunks, prompt_question)
@@ -907,6 +1206,37 @@ class Agent:
         ):
             # A passport number labeled as a Social Security number is not that number.
             answer, citations, note = NOT_FOUND_REPLY, [], None
+        if answered and accounts.not_that_form(prompt_question, citations, documents):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        elif answered and accounts.from_another_company(prompt_question, citations, documents, known):
+            if turns:
+                # Repeated from an earlier answer. Asked fresh, it reads the right page.
+                return self.ask(question, max_tokens=max_tokens, temperature=temperature)
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        if answered and answer != NOT_FOUND_REPLY:
+            checked = iddates.check(
+                prompt_question, answer, documents, self.episodic.recall(), citations
+            )
+            if checked:
+                answer, citations, note = checked
+                answered = bool(answer)
+                chunks = self.semantic.chunks_for(
+                    [path for path in documents if Path(path).name in citations]
+                )
+        if (
+            answered
+            and answer != NOT_FOUND_REPLY
+            and admission.invents_a_class(
+                prompt_question, answer, documents, citations, self.episodic.recall()
+            )
+        ):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        table = self._partly_read_table(prompt_question, citations, chunks) if answered else None
+        if table:
+            answer, citations, note = SPREADSHEET_REPLY.format(name=table), [table], None
+        if answered and citations == [MEMORY_CITATION]:
+            citations, saved_pages = self._where_saved(prompt_question, answer, documents)
+            chunks = saved_pages or chunks
         if note and answered:
             answer = f"{answer}\n\n{note}"
         if _BARE_NO_ANSWER.match(answer):
@@ -925,8 +1255,98 @@ class Agent:
             "answer": answer,
             "citations": citations,
             "sources": chunks,
-            "facts_used": facts[:10],
+            "facts_used": shown_facts,
         }
+
+    def _partly_read_table(self, question: str, citations: list[str], chunks: list[dict]) -> str | None:
+        """The spreadsheet behind an answer that compares or adds up rows, if only
+        some of its rows were shown to the model.
+
+        It names the largest value it can see, and sounds sure.
+        """
+        if not _COMPARES_ROWS.search(question) or len(citations) > 1 or not chunks:
+            return None
+        name = citations[0] if citations else Path(chunks[0].get("source_path") or "").name
+        if Path(name).suffix.lower() not in office.TABLE_SUFFIXES:
+            return None
+        shown = [c for c in chunks if Path(c.get("source_path") or "").name == name]
+        sources = sorted({c["source_path"] for c in shown})
+        whole = self.semantic.chunks_for(sources, limit=len(shown) + 1) if sources else []
+        return name if len(whole) > len(shown) else None
+
+    def _backed_up(
+        self,
+        question: str,
+        answer: str,
+        chunks: list[dict],
+        facts: list[dict],
+        documents: dict[str, str],
+    ) -> str | None:
+        """The answer, less any row its own documents do not print, or None.
+
+        Checked against the documents it came from, not all that were retrieved: the
+        neighbouring one is somebody else's visa.
+        """
+        if not chunks and not facts or not grounded.is_lookup(question):
+            return answer
+        retrieved = list(dict.fromkeys(c["source_path"] for c in chunks if c.get("source_path")))
+        cited = set(cite(answer, chunks, question))
+        own = [path for path in retrieved if Path(path).name in cited] or retrieved
+        sources = [self.episodic.format_for_prompt(facts)] if facts else []
+        for path in own:
+            passages = [c["content"] for c in chunks if c.get("source_path") == path]
+            # A gap, so the end of one passage is not read as the line above the next.
+            text = "\n\n".join([documents.get(path, ""), *passages])
+            sources.append(f"{re.sub(r'[_-]+', ' ', Path(path).stem)}\n{text}")
+            if travel.is_travel_history(text):
+                sources.append(travel.summarize(text))
+        sources += [c["content"] for c in chunks if not c.get("source_path")]
+        if places.is_another_place(question, answer, sources):
+            return None
+        if amounts.is_a_plain_number(answer, sources) or amounts.is_another_code(question, sources):
+            return None
+        answer = amounts.corrected(question, answer, sources)
+        if answer is not None:
+            answer = amounts.in_printed_currency(question, answer, sources)
+        if answer is None:
+            return None
+        return grounded.checked(
+            answer, sources, question, datetime.now().astimezone().date()
+        )
+
+    def _second_look(
+        self,
+        question: str,
+        search_query: str,
+        chunks: list[dict],
+        max_tokens: int,
+        temperature: float | None,
+    ) -> tuple[str, list[dict]] | None:
+        """Read the likeliest documents one at a time after "I do not know".
+
+        The small model often gives up on the right passage when nine unrelated ones
+        surround it. Alone with a document it may also make something up, so the
+        reply counts only if that document prints the names and numbers in it.
+        """
+        for source in self.semantic.likeliest_documents(search_query, chunks):
+            passages = self.semantic.best_passages(search_query, source)
+            if not passages:
+                continue
+            prompt, passages, _ = self.build_prompt(question, chunks=passages)
+            answer = self.inference.generate(
+                prompt, system=SYSTEM_PROMPT, max_tokens=max_tokens, temperature=temperature
+            )
+            answer = _name_the_owner(_without_opener(_without_working(answer)), question)
+            answer = brevity.shortened(question, answer)
+            if _NO_ANSWER.search(answer.lower()) or addresses.is_not_one(question, answer):
+                continue
+            printed = "\n".join([Path(source).stem, *(p["content"] for p in passages)])
+            documents = {source: "\n".join(p["content"] for p in passages)}
+            if printed_in(answer, printed, question) and self._backed_up(
+                question, answer, passages, [], documents
+            ):
+                return answer, passages
+        return None
 
     def _remembered_identifier(self, question: str) -> dict | None:
         """Answer a passport, licence, or similar number from memory, without the model.
@@ -944,7 +1364,7 @@ class Agent:
         paths = [
             path
             for path, text in documents.items()
-            if value.casefold() in text.casefold().replace(" ", "")
+            if _prints(text, value)
             and not travel.is_travel_history(text)
             and (
                 not (holder := people._document_holder(path, text))
@@ -955,12 +1375,37 @@ class Agent:
         if paths and not sources:
             sources = [{"source_path": path, "content": documents[path]} for path in paths]
         citations = [Path(path).name for path in paths] or [MEMORY_CITATION]
+        if not paths:
+            citations, sources = self._where_saved(question, reply, documents)
         return {
             "answer": reply,
             "citations": citations,
             "sources": sources,
             "facts_used": [],
         }
+
+    def _where_saved(
+        self, question: str, answer: str, documents: dict[str, str]
+    ) -> tuple[list[str], list[dict]]:
+        """The document a saved detail came from, if it still prints it.
+
+        "Saved memory" is left for what was typed in, or corrected by hand: a link to
+        a page that says something else would not back the answer up.
+        """
+        asked = set(re.findall(r"[a-z0-9]+", question.casefold().replace("license", "licence")))
+        best, found = 0, []
+        for (path, predicate), value in self.episodic.saved_from_documents().items():
+            text = documents.get(path)
+            if text is None or len(value) < 3 or not _prints(answer, value) or not _prints(text, value):
+                continue
+            score = len(asked & set(re.findall(r"[a-z0-9]+", predicate)))
+            if score > best:
+                best, found = score, []
+            if score == best and score and path not in found:
+                found.append(path)
+        if not found:
+            return [MEMORY_CITATION], []
+        return [Path(path).name for path in found], self.semantic.chunks_for(found)
 
     def _travel_answer(self, question: str, search_query: str, chunks: list[dict]) -> dict | None:
         """Answer a travel lookup straight from the I-94 record, as a table.
@@ -978,6 +1423,10 @@ class Agent:
         )
         if not record:
             return None
+        documents = self.semantic.document_texts()
+        if admission.is_someone_elses(question, record, documents):
+            # "Anika's I-94" must not come back as Dev's trips.
+            return {"answer": NOT_FOUND_REPLY, "citations": [], "sources": []}
         whole = self.semantic.chunks_for([record], limit=100) or [
             c for c in chunks if c.get("source_path") == record
         ]
@@ -999,8 +1448,13 @@ class Agent:
         if not insurance.asks_about_insurance(text):
             return None, None, None
 
+        whole = self.semantic.document_texts()
         found = insurance.group_by_kind(
-            self.semantic.documents_matching(insurance.FTS_CANDIDATES)
+            {
+                source: pieces
+                for source, pieces in self.semantic.documents_matching(insurance.FTS_CANDIDATES).items()
+                if not insurance.is_not_a_policy(whole.get(source, ""))
+            }
         )
         wanted = insurance.requested_kinds(text)
         note = None
@@ -1015,6 +1469,8 @@ class Agent:
         sources = [source for kind in found if kind in wanted for source in found[kind]]
         if not sources:
             return insurance.not_found(wanted, found), None, None
+        # Only so many pieces fit. One long document first left no room for the cards.
+        sources.sort(key=lambda source: len(whole.get(source, "")))
         return None, self.semantic.chunks_for(sources), note
 
 
@@ -1029,7 +1485,87 @@ _NAMES_A_DOCUMENT = re.compile(
 
 def expand_abbreviations(text: str) -> str:
     """Spell out "DL", which retrieval and the model otherwise treat as two letters."""
-    return _DL.sub("driver's licence", text)
+    text = insurance.name_the_number(text)
+    text = _DL.sub("driver's licence", text)
+    # "What's Maya's DL?" is asking for its number.
+    return _BARE_LICENCE.sub(r"\g<0> number", text)
+
+
+_BARE_LICENCE = re.compile(
+    r"^\W*(?:(?:what['\u2019]?s|what is|show|give me|tell me)\s+)?(?:my|our|the|[A-Za-z]+(?:['\u2019]?s)?)\s+"
+    r"driver'?s? licen[cs]e(?=\W*$)",
+    re.IGNORECASE,
+)
+
+_MEANS = re.compile(
+    r"^\W*(?:do you know\s+)?(?:what\s+(?:does|do)\s+(?:an?\s+|the\s+)?(?P<a>[\w-]+)\s+(?:mean|stand for)"
+    r"|do you know what(?:['\u2019]?s|\s+is|\s+are)?\s+(?:an?\s+)?(?P<b>[\w-]+)(?:\s+(?:is|means?|stands for))?"
+    r"|what(?:['\u2019]?s|\s+is)\s+an?\s+(?P<c>[\w-]+))\W*$",
+    re.IGNORECASE,
+)
+_SHORT_FOR = {
+    "dl": "driver's license", "dob": "date of birth", "ssn": "Social Security number",
+    "ein": "employer identification number", "vin": "vehicle identification number, the number that identifies a car",
+    "eob": "explanation of benefits, a health insurer's summary of what it paid and what you owe",
+    "agi": "adjusted gross income", "pcp": "primary care provider",
+}
+
+
+def meaning_reply(question: str) -> str | None:
+    """"What is DL?" asks about the word. The model answered with claims about a licence."""
+    asked = _MEANS.match(question)
+    word = next((part for part in asked.groups() if part), "") if asked else ""
+    meaning = _SHORT_FOR.get(word.casefold())
+    return f"{word.upper()} is short for {meaning}." if meaning else None
+
+
+_PERSONAL_DOCUMENT = re.compile(
+    r"\b(?:(?P<article>the|his|her|their)\s+)?(?P<kind>passport|visa|driver'?s? licen[cs]e|licen[cs]e|"
+    r"ssn|social security|date of birth|birthday|dob)\b(?!\s+plate)",
+    re.IGNORECASE,
+)
+_SEVERAL = re.compile(r"\b(?:all|every\w*|each|both|whose|who|which|list|any|passports|visas|licen[cs]es|birthdays)\b", re.I)
+
+
+def _as_if_mine(question: str, known: set[str]) -> str:
+    """"What's the passport number?" with several passports needs the same "Whose?"."""
+    asks = _PERSONAL_DOCUMENT.search(question)
+    if (
+        not asks
+        or (asks["article"] or "the").casefold() != "the"
+        or not re.match(r"\s+(?:number|no\b|#)", question[asks.end() :], re.IGNORECASE)
+        or _SEVERAL.search(question)
+        or people.is_relation_question(question)
+        or known & set(person_tokens(question))
+        # Somebody was named, only nobody on file: "Desmond's licence number".
+        or re.search(r"\b(?!(?:what|that|who|it|here|there|driver)['\u2019]?s)[a-z]{3,}['\u2019]s\b", question[: asks.start()], re.IGNORECASE)
+    ):
+        return question
+    return f"my {asks['kind']} number"
+
+
+def about_the_same_person(question: str, history: list[dict[str, str]], known: set[str]) -> str:
+    """"What's the DL number?" right after asking about Maya means Maya's."""
+    asks = _PERSONAL_DOCUMENT.search(question)
+    if (
+        not asks
+        or _SEVERAL.search(question)
+        or re.search(r"\b(?:my|our|mine)\b", question, re.IGNORECASE)
+        or people.is_relation_question(question)
+        or known & set(person_tokens(question))
+    ):
+        return question
+    for turn in reversed(history):
+        if turn.get("role") != "user":
+            continue
+        said = turn["content"]
+        names = [t for t in person_tokens(said) if t in known]
+        if people.is_relation_question(said) or len(names) > 1:
+            return question
+        if names:
+            whose = f"{names[0].capitalize()}'s"
+            return f"{question[: asks.start()]}{whose} {question[asks.start('kind') :]}"
+    return question
 
 
 def _is_new_question(question: str) -> bool:

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { avatarPhoto } from "../avatars";
 import { clearProfilePhoto, fetchProfilePhoto, saveProfilePhoto } from "../api";
+import { AvatarPicker } from "./AvatarPicker";
 import { Icon } from "./Icon";
 import { PhotoCropDialog } from "./PhotoCropDialog";
 
@@ -27,8 +29,15 @@ export function ProfileButton({ onToast }: Props) {
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   function onPick(file: File | undefined) {
@@ -44,6 +53,18 @@ export function ProfileButton({ onToast }: Props) {
     onToast("Photo saved on this Mac");
   }
 
+  async function onFace(src: string) {
+    try {
+      const next = await avatarPhoto(src);
+      await saveProfilePhoto(next);
+      setPhoto(next);
+      setOpen(false);
+      onToast("Face saved on this Mac");
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Couldn't save that face", "bad");
+    }
+  }
+
   async function onRemove() {
     try {
       await clearProfilePhoto();
@@ -56,7 +77,7 @@ export function ProfileButton({ onToast }: Props) {
   }
 
   return (
-    <div className="relative ml-2 border-l border-outline-variant/10 pl-4">
+    <div className="relative">
       <input
         ref={inputRef}
         type="file"
@@ -70,7 +91,8 @@ export function ProfileButton({ onToast }: Props) {
       />
       <button
         type="button"
-        title="Add a photo"
+        title="Your photo"
+        aria-label="Your photo"
         onClick={(event) => {
           event.stopPropagation();
           setOpen((v) => !v);
@@ -85,16 +107,19 @@ export function ProfileButton({ onToast }: Props) {
       </button>
       {open && (
         <div
-          className="absolute right-0 top-10 z-50 w-44 overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container py-1 shadow-lg"
+          className="absolute bottom-10 left-0 z-50 w-56 overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container py-1 shadow-lg"
           onClick={(event) => event.stopPropagation()}
         >
+          <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-on-surface-variant">Choose a face</p>
+          <AvatarPicker onPick={(src) => void onFace(src)} />
+          <div className="mb-1 border-t border-outline-variant/60" />
           <button
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-container-high"
             onClick={() => inputRef.current?.click()}
           >
             <Icon name="add_a_photo" className="text-[16px]" />
-            {photo ? "Change photo" : "Add photo"}
+            {photo ? "Use a different photo…" : "Use my own photo…"}
           </button>
           {photo && (
             <button

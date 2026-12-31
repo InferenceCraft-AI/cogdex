@@ -1,5 +1,12 @@
-export type ViewId = "chat" | "memory" | "setup";
-export type MemoryTab = "files" | "memory" | "expiry";
+export type ViewId = "home" | "chat" | "documents" | "people" | "reminders" | "settings";
+
+/** Everything the screens list, loaded together so they always agree. */
+export type Library = {
+  documents: DocumentRow[];
+  facts: FactRow[];
+  alerts: ExpiryAlert[];
+  skipped: SkippedFile[];
+};
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
 
@@ -13,6 +20,7 @@ export type AskResponse = {
   answer: string;
   citations: string[];
   sources: SourceChunk[];
+  chat_id?: number | null;
 };
 
 export type SavedMessage = {
@@ -83,6 +91,8 @@ export type Review = {
   created_at: string;
 };
 
+export type DocumentPreviewInfo = { kind: "pages" | "text"; pages: number; text: string };
+
 export type DocumentRow = {
   name: string;
   path: string;
@@ -116,6 +126,8 @@ export type SetupStatus = {
   embedding_dim: number;
   db_path: string;
   sync_dir: string;
+  sync_dir_missing?: boolean;
+  sync_paused?: boolean;
   engine_installed?: boolean;
   engine_ready?: boolean;
   user_message?: string;

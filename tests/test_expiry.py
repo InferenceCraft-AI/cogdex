@@ -2,7 +2,7 @@ from datetime import date
 
 from cogdex.config import Settings
 from cogdex.db.connection import Database
-from cogdex.expiry import Expiry, expiry_date, find_expiries
+from cogdex.expiry import Expiry, _display_name, expiry_date, find_expiries
 from cogdex.notify.ticker import expiry_message, notification_script, notify_expiries
 
 # Wording as it comes out of typical documents' text layer or OCR.
@@ -206,3 +206,42 @@ def test_expiry_listing_keeps_to_the_window_asked_for() -> None:
     reply, files = answer("Which documents expire in the next 12 months?", documents, date(2026, 11, 3))
     assert files == ["Maya_Passport.pdf", "Home_Insurance.pdf"]
     assert "Sam" not in reply
+
+
+def test_a_scan_number_is_left_out_of_the_name() -> None:
+    assert _display_name("/docs/106_Drivers_Licence_Leo.pdf") == "Drivers Licence Leo"
+    assert _display_name("/docs/2025_Tax_Return.pdf") == "2025 Tax Return"
+    assert _display_name("/docs/4471.pdf") == "4471"
+
+
+# Labels in one column and dates in another, so no label sits beside its date.
+SPLIT_POLICY = (
+    "Policy Number:\nNamed Insured:\nHomeowners Declaration Page\nHX445566\nSAM RIVERA\n"
+    "Effective Date of This Transaction: 3/20/2026\n03/20/2026\n03/20/2027\nPlan Type: HO4\n"
+    "Policy Inception:\nPolicy Expiration:\nRenters Protection Policy\nCountersigned 03/19/2026\n"
+)
+
+
+def test_a_policy_whose_dates_sit_apart_from_their_labels_is_listed() -> None:
+    (found,) = find_expiries({"/x/Renters Policy.pdf": SPLIT_POLICY})
+    assert (found.kind, found.expires_on) == ("Insurance", date(2027, 3, 20))
+
+
+def test_a_one_year_term_outside_insurance_is_not_an_expiry() -> None:
+    text = "School calendar\nReturn policy period:\n03/20/2026\n03/20/2027\n"
+    assert find_expiries({"/x/School.pdf": text}) == []
+
+
+def test_a_policy_without_a_clear_end_is_not_listed() -> None:
+    text = SPLIT_POLICY.replace("03/20/2027", "05/02/2027")
+    assert find_expiries({"/x/Renters Policy.pdf": text}) == []
+
+
+def test_a_policy_whose_dates_sit_apart_gets_its_reminder(tmp_path) -> None:
+    from cogdex.db.connection import Database
+    from cogdex.notify.ticker import claim_due_notices
+
+    found = find_expiries({"/x/Renters Policy.pdf": SPLIT_POLICY})
+    with Database(tmp_path / "t.db", embedding_dim=8) as conn:
+        (notice,) = claim_due_notices(conn, found, date(2027, 3, 15))
+    assert notice["milestone"] == 7

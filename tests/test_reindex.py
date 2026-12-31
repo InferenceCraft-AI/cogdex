@@ -6,6 +6,7 @@ import pytest
 from cogdex import cli
 from cogdex.config import Settings
 from cogdex.db.connection import Database
+from cogdex.inference.ollama import OllamaError
 from cogdex.memory.episodic import EpisodicMemory, Fact
 from cogdex.memory.semantic import SemanticMemory
 
@@ -88,7 +89,7 @@ def test_failed_reingest_rolls_back_to_the_old_index(seeded: Settings, monkeypat
     """A mid-run failure must not leave the user with an empty index."""
 
     def explode(_self, _texts):
-        raise RuntimeError("ollama is down")
+        raise OllamaError("ollama is down")
 
     monkeypatch.setattr(SemanticMemory, "embed", explode)
 
@@ -111,3 +112,25 @@ def test_reindex_accepts_an_explicit_path(seeded: Settings, tmp_path: Path) -> N
             for row in conn.execute("SELECT path FROM documents").fetchall()
         ]
     assert paths == ["solo.md"]
+
+
+def test_reindex_never_drops_what_it_cannot_read(seeded: Settings, tmp_path: Path) -> None:
+    """Documents from elsewhere, now damaged, or in a missing folder all stay."""
+    outside = tmp_path / "Lease.txt"
+    unplugged = tmp_path / "Will.txt"
+    for path in (outside, unplugged):
+        path.write_text(f"text of {path.name}")
+    with Database(seeded.resolved_db_path, embedding_dim=DIM) as conn:
+        for path in (outside, unplugged):
+            SemanticMemory(conn, seeded).ingest_file(path)
+    unplugged.unlink()
+    (seeded.sync_dir / "one.txt").write_text("")
+    (seeded.sync_dir / "photo.jpg").write_bytes(b"not a photo")
+
+    cli.cmd_reindex(_args())
+    assert _counts(seeded) == (4, 4, 1)
+
+    seeded.sync_dir.rename(tmp_path / "moved")
+    with pytest.raises(SystemExit):
+        cli.cmd_reindex(_args())
+    assert _counts(seeded) == (4, 4, 1)

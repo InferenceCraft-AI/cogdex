@@ -90,3 +90,25 @@ def test_prepend_summary_puts_clean_fields_first() -> None:
 def test_prepend_summary_leaves_other_documents_alone() -> None:
     text = "Employee: Dylan Walter\nStart date: 14/03/2019"
     assert prepend_summary(text, TODAY) == text
+
+
+@pytest.mark.parametrize("length", [28, 32, 43, 46])
+def test_a_line_that_lost_or_gained_filler_is_still_read(length: int) -> None:
+    second = "N1234567<7IND9203181F3106110".ljust(length, "<")
+    assert parse(f"{LINE1}\n{second}", TODAY) == parse(MRZ, TODAY)
+    assert parse(f"{LINE1[:36]}\n{second}", TODAY) == parse(MRZ, TODAY)
+
+
+@pytest.mark.parametrize("missing", range(20))
+def test_a_line_missing_a_character_that_matters_is_not_trusted(missing: int) -> None:
+    second = LINE2[:missing] + LINE2[missing + 1 :]
+    passport = parse(f"{LINE1}\n{second}", TODAY)
+    # Dropping one of two equal neighbours leaves the same line, so it may be read.
+    assert passport is None or passport == parse(MRZ, TODAY)
+
+
+def test_a_dropped_first_letter_is_put_back_from_the_printed_number() -> None:
+    lines = f"{LINE1}\n{LINE2[1:]}"
+    assert parse(f"Passport No. N1234567\n{lines}", TODAY) == parse(MRZ, TODAY)
+    assert parse(lines, TODAY) is None
+    assert parse(f"Passport No. K1234567\n{lines}", TODAY) is None

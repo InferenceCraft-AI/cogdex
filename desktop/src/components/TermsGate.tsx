@@ -9,7 +9,7 @@ const KEY = "cogdex.termsAccepted";
 
 const POINTS = [
   "Cogdex is a free beta, provided as is, without any warranty.",
-  "Your documents, chats and saved memory stay on this Mac — they are not uploaded. After setup, Cogdex stays offline unless you check for updates in Setup.",
+  "Your documents, chats and saved memory stay on this Mac — they are not uploaded. After setup, Cogdex stays offline unless you check for updates in Settings.",
   "Cogdex does not encrypt its database. Your Mac's login and FileVault protect it, and Time Machine backs it up.",
   "Answers and expiry reminders can be wrong. Check the original document before relying on it, especially for travel, visas, insurance, tax and medical matters.",
   "Cogdex is not legal, medical, financial or immigration advice.",
@@ -49,7 +49,7 @@ export function TermsGate({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={openTerms}
-            className="mt-5 text-sm text-secondary underline underline-offset-4 hover:opacity-80"
+            className="mt-5 text-sm text-primary underline underline-offset-4 hover:opacity-80"
           >
             Read the full Terms of Use
           </button>
@@ -63,7 +63,7 @@ export function TermsGate({ children }: { children: ReactNode }) {
               localStorage.setItem(KEY, TERMS_VERSION);
               setAccepted(true);
             }}
-            className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-on-primary hover:bg-primary-container"
+            className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-on-primary hover:opacity-90"
           >
             Accept and continue
           </button>

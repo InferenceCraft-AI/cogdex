@@ -40,11 +40,11 @@ export function ReportIssue({ className = "", onCopied, onEmailFailed }: Props) 
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-4 py-6 text-left"
+        className="flex w-full items-center justify-between gap-4 py-4 text-left"
       >
-        <span className="flex items-center gap-2 text-lg font-medium text-on-surface">
+        <span className="flex items-center gap-2 text-sm font-medium text-on-surface">
           <Icon name="bug_report" className="text-primary" />
-          Report an issue
+          Report a problem
         </span>
         <Icon
           name={open ? "expand_less" : "expand_more"}
@@ -68,14 +68,14 @@ export function ReportIssue({ className = "", onCopied, onEmailFailed }: Props) 
               </>
             ) : showEmail ? (
               <>
-                Generate a sanitized local diagnostic bundle for{" "}
-                <span className="font-mono text-on-surface">{SUPPORT_EMAIL}</span>. Zero document
-                text, episodic memories, or chat prompts are ever included.
+                Copies a technical report for you to email to{" "}
+                <span className="font-medium text-on-surface">{SUPPORT_EMAIL}</span>. It can include
+                file names, so look through it before you send it.
               </>
             ) : (
               <>
-                Generate a sanitized local diagnostic bundle. Zero document text, episodic memories,
-                or chat prompts are ever included.
+                Copies a technical report you can send to whoever gave you Cogdex. It can include file
+                names, so look through it before you send it.
               </>
             )}
           </p>

@@ -62,6 +62,11 @@ _FILENAME_NOT_A_NAME = frozenset({
     "electric", "water", "health", "dental", "vision", "ssn", "wages", "notice",
     "approval", "petition", "details", "record", "records", "scan", "photo",
     "mock", "library", "label", "kind", "note", "fictional",
+    "img", "image", "dsc", "pxl", "screenshot", "copy", "doc", "document", "file", "page", "front", "back",
+    "new", "old", "final", "signed", "auto", "car", "home", "bank", "credit", "green", "global", "medicare",
+    "cable", "utility", "internet", "phone", "offer", "letter", "hotel", "boarding", "pass", "labs", "lab",
+    "vaccines", "diploma", "jury", "property", "health", "birth", "cert", "certificate", "marriage",
+    "naturalization", "uscis", "ead", "pasaporte", "passeport", "reisepass", "licencia", "statements",
 })
 
 
@@ -81,7 +86,7 @@ def known_given_names(documents: dict[str, str]) -> set[str]:
             parts = [p for p in re.split(r"[^A-Za-z]+", value) if len(p) >= 3]
             if parts:
                 found.add(parts[0].casefold())
-        for part in re.split(r"[^A-Za-z]+", Path(path).stem):
+        for part in re.split(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])", Path(path).stem):
             if len(part) >= 3 and part.casefold() not in _FILENAME_NOT_A_NAME:
                 # First name only. Arjun_Dominic_Passport does not make Dominic known.
                 found.add(part.casefold())
@@ -314,7 +319,8 @@ def _document_holder(path: str, text: str) -> str | None:
         parts = [p for p in re.split(r"[^A-Za-z]+", given) if p]
         if parts:
             return parts[0][:1].upper() + parts[0][1:].lower()
-    for part in re.split(r"[^A-Za-z]+", Path(path).stem):
+    # "LeoJames_Rivera" is Leo, not "Leojames".
+    for part in re.split(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])", Path(path).stem):
         if len(part) >= 3 and part.casefold() not in _FILENAME_NOT_A_NAME:
             return part[:1].upper() + part[1:].lower()
     return None
@@ -392,7 +398,8 @@ def _document_matches_kind(
     if kind == "driver's licence":
         if re.search(r"licen[cs]e|driver", name, re.IGNORECASE):
             return True
-        return bool(re.search(r"driver\s*licen[cs]e|\bDL\b", head, re.IGNORECASE))
+        # Not the "mg/dL" on a lab report.
+        return bool(re.search(r"driver\s*licen[cs]e|(?<!/)\bDL\b", head, re.IGNORECASE))
     return bool(match.search(probe))
 
 
@@ -427,6 +434,9 @@ def confirmed_whose_question(
     if not chosen:
         return None
     replaced = _SELF.sub(f"{chosen}'s", prior_question, count=1)
+    if replaced == prior_question:
+        # "What's the DL number?" → "What's Leo's DL number?"
+        replaced = re.sub(r"\bthe\b", f"{chosen}'s", prior_question, count=1, flags=re.IGNORECASE)
     if replaced == prior_question:
         return f"{chosen}'s {prior_question}"
     return replaced

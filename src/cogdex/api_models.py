@@ -96,6 +96,9 @@ class AskResponse(BaseModel):
         description="File names whose text supports the answer, derived from the answer itself",
     )
     sources: list[SourceChunk]
+    chat_id: int | None = Field(
+        default=None, description="Saved chat this belongs to, when asked with save"
+    )
 
 
 class IngestRequest(BaseModel):
@@ -132,6 +135,7 @@ class IngestResponse(BaseModel):
     path: str
     chunks_indexed: int
     reviews: list[ReviewModel] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)  # names of files that could not be read
 
 
 class RememberRequest(BaseModel):
@@ -178,6 +182,20 @@ class DocumentModel(BaseModel):
     indexed_at: str
 
 
+class PreviewRequest(BaseModel):
+    path: str
+
+
+class PreviewPageRequest(PreviewRequest):
+    page: int = 1
+
+
+class PreviewResponse(BaseModel):
+    kind: str
+    pages: int = 0
+    text: str = ""
+
+
 class DocumentsResponse(BaseModel):
     documents: list[DocumentModel]
     total_chunks: int
@@ -196,6 +214,8 @@ class SetupStatus(BaseModel):
     models: list[ModelStatus]
     db_path: str
     sync_dir: str
+    sync_dir_missing: bool = False
+    sync_paused: bool = False
     embedding_dim: int
     documents: int
     chunks: int

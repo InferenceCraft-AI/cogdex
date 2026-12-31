@@ -1,46 +1,67 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   activateChat,
   clearToken,
   deleteChat,
   ensureBackend,
+  fetchAlerts,
   fetchAppLocation,
   fetchChats,
+  fetchDocuments,
+  fetchFacts,
   fetchReviews,
   fetchSavedChat,
   fetchSetupStatus,
+  fetchSkippedFiles,
   fetchSyncEvents,
+  ingestPath,
   startNewChat,
   reloadTokenFromDisk,
   setToken,
 } from "./api";
+import { bellItems, clearSeen } from "./bell";
+import { Bell } from "./components/Bell";
+import { DocumentPreview } from "./components/DocumentPreview";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ReportIssue } from "./components/ReportIssue";
 import { MoveToApplications } from "./components/MoveToApplications";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { deliverDueNotices, notifyIfInBackground } from "./notifications";
-import { changedPaths, describeSyncEvents } from "./syncEvents";
+import { changedPaths, describeSyncEvents, readyToAnnounce } from "./syncEvents";
+import { FolderPaused } from "./components/FolderPaused";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
-import { Topbar } from "./components/Topbar";
+import { chooseDocuments } from "./files";
+import { docTitle, plural } from "./labels";
+import { suggestions } from "./suggestions";
+import { DropOverlay } from "./components/DropOverlay";
+import { useFileDrop } from "./hooks/useFileDrop";
+import { useShortcuts } from "./hooks/useShortcuts";
+import { useViewHistory } from "./hooks/useViewHistory";
 import type {
   AskResponse,
   ChatSummary,
   ConnState,
+  Library,
   Review,
   SavedMessage,
   SetupStatus,
-  ViewId,
+  SyncEvent,
 } from "./types";
 import { ChatView } from "./views/ChatView";
-import { MemoryView } from "./views/MemoryView";
-import { SetupView } from "./views/SetupView";
+import { DocumentsView } from "./views/DocumentsView";
+import { HomeView } from "./views/HomeView";
+import { PeopleView } from "./views/PeopleView";
+import { RemindersView } from "./views/RemindersView";
+import { SettingsView } from "./views/SettingsView";
 import { SetupWizard } from "./views/SetupWizard";
 
+const EMPTY: Library = { documents: [], facts: [], alerts: [], skipped: [] };
+
 export default function App() {
-  const [view, setView] = useState<ViewId>("chat");
+  const { view, setView, back, forward } = useViewHistory("home");
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [needsMove, setNeedsMove] = useState(false);
@@ -48,24 +69,42 @@ export default function App() {
   const [showWizard, setShowWizard] = useState(false);
   const [tokenOpen, setTokenOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
   const [toast, setToast] = useState<{ message: string; kind: "ok" | "bad" } | null>(null);
   const [savedChat, setSavedChat] = useState<SavedMessage[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [chatKey, setChatKey] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [library, setLibrary] = useState<Library>(EMPTY);
+  const [adding, setAdding] = useState(false);
+  // The chat on screen. An answer can arrive after another one was opened.
+  const openChat = useRef<number | null>(null);
+  const handedQuestion = useRef<string | null>(null);
   const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
 
   const restoreChat = useCallback(async () => {
     try {
-      const [messages, listed] = await Promise.all([fetchSavedChat(), fetchChats()]);
-      setSavedChat(messages);
+      const [open, listed] = await Promise.all([fetchSavedChat(), fetchChats()]);
+      openChat.current = open.chat_id;
+      setSavedChat(open.messages);
       setChats(listed.chats);
       setChatKey((k) => k + 1);
     } catch {
       // A chat that can't be restored just starts empty.
     }
   }, []);
+
+  // Deleting everything must also clear the questions already on screen.
+  useEffect(() => {
+    const reload = () => {
+      clearSeen();
+      void restoreChat();
+    };
+    window.addEventListener("cogdex-data-erased", reload);
+    return () => window.removeEventListener("cogdex-data-erased", reload);
+  }, [restoreChat]);
 
   const refreshChats = useCallback(async () => {
     try {
@@ -77,7 +116,9 @@ export default function App() {
 
   const showToast = useCallback((message: string, kind: "ok" | "bad" = "ok") => {
     setToast({ message, kind });
-    window.setTimeout(() => setToast(null), kind === "bad" ? 7000 : 3600);
+    // An earlier message's timer must not take this one away early.
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), kind === "bad" ? 7000 : 3600);
   }, []);
 
   const loadReviews = useCallback(async () => {
@@ -93,6 +134,13 @@ export default function App() {
       const next = await fetchSetupStatus();
       setStatus(next);
       setBootError(null);
+      const [documents, facts, expiry, skipped] = await Promise.all([
+        fetchDocuments(),
+        fetchFacts(),
+        fetchAlerts(),
+        fetchSkippedFiles(),
+      ]);
+      setLibrary({ documents, facts, alerts: expiry.alerts, skipped });
       await loadReviews();
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
@@ -131,7 +179,6 @@ export default function App() {
         await refreshStatus();
         if (!cancelled) {
           setTokenOpen(false);
-          showToast(info.message);
           await restoreChat();
           void deliverDueNotices();
         }
@@ -169,8 +216,7 @@ export default function App() {
   }, [refreshStatus, restoreChat, showToast]);
 
   // The folder watcher works in the background; poll what it changed so new files
-  // show up (counts, Files list, passport reviews) without pressing Refresh.
-  const [syncTick, setSyncTick] = useState(0);
+  // show up (counts, Files list, passport reviews) on their own.
   const [syncPending, setSyncPending] = useState(0);
   const [syncSkipped, setSyncSkipped] = useState(0);
   const backendUp = !!status && !booting && !bootError;
@@ -191,6 +237,21 @@ export default function App() {
       showToast(unseen.splice(0).join(" · "));
     };
     window.addEventListener("focus", showUnseen);
+    // Changes seen but not announced yet, while more files are still being read.
+    let gathered: SyncEvent[] = [];
+    let since = 0;
+    const announce = () => {
+      const events = gathered;
+      gathered = [];
+      localStorage.setItem(KEY, String(after));
+      const message = describeSyncEvents(events);
+      if (document.hasFocus()) {
+        showToast(message, events.some((e) => e.kind === "skipped") ? "bad" : "ok");
+      } else {
+        unseen.push(message);
+        void notifyIfInBackground(message);
+      }
+    };
 
     async function poll() {
       if (running || stopped) return;
@@ -199,18 +260,14 @@ export default function App() {
         const { events, latest_id, pending, skipped } = await fetchSyncEvents(after);
         setSyncPending(pending ?? 0);
         setSyncSkipped(skipped ?? 0);
+        if (stopped) return;
         after = latest_id;
-        localStorage.setItem(KEY, String(latest_id));
-        if (!events.length || stopped) return;
+        if (events.length && !gathered.length) since = Date.now();
+        gathered.push(...events);
+        if (!gathered.length) localStorage.setItem(KEY, String(latest_id));
+        else if (readyToAnnounce(events.length, pending ?? 0, Date.now() - since)) announce();
+        if (!events.length) return;
 
-        const message = describeSyncEvents(events);
-        if (document.hasFocus()) {
-          showToast(message, events.some((e) => e.kind === "skipped") ? "bad" : "ok");
-        } else {
-          unseen.push(message);
-          void notifyIfInBackground(message);
-        }
-        setSyncTick((n) => n + 1);
         await refreshStatus();
         const changed = changedPaths(events);
         if ((await fetchReviews()).some((review) => changed.has(review.path))) {
@@ -242,24 +299,6 @@ export default function App() {
     return "bad";
   }, [booting, status]);
 
-  const connLabel = useMemo(() => {
-    if (booting) return "STARTING";
-    if (!status) return "OFFLINE";
-    if (status.engine_ready || (status.ollama_reachable && status.models.every((m) => m.present))) {
-      return "READY";
-    }
-    if (status.ollama_reachable) return "SETTING UP";
-    return "OFFLINE";
-  }, [booting, status]);
-
-  const engineLabel = useMemo(() => {
-    if (!status) return "Starting Cogdex…";
-    if (status.engine_ready || (status.ollama_reachable && status.models.every((m) => m.present))) {
-      return "Running on this Mac";
-    }
-    return status.user_message || "Setting up on this Mac…";
-  }, [status]);
-
   useEffect(() => {
     if (!status || booting || bootError) return;
     const incomplete =
@@ -271,6 +310,7 @@ export default function App() {
   const onNewChat = useCallback(async () => {
     try {
       const created = await startNewChat();
+      openChat.current = created.chat_id;
       setSavedChat(created.messages);
       setChatKey((k) => k + 1);
       setView("chat");
@@ -279,23 +319,12 @@ export default function App() {
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Couldn't start a new chat", "bad");
     }
-  }, [refreshChats, showToast]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== "n") return;
-      if (event.repeat) return;
-      event.preventDefault();
-      void onNewChat();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onNewChat]);
+  }, [refreshChats, setView, showToast]);
 
   async function onOpenChat(id: number) {
     try {
       const opened = await activateChat(id);
+      openChat.current = opened.chat_id;
       setSavedChat(opened.messages);
       setChatKey((k) => k + 1);
       setView("chat");
@@ -310,8 +339,8 @@ export default function App() {
       title: "Delete this chat?",
       message: (
         <>
-          “{chat.title}” and its messages will be removed. Your documents and Memory are not
-          affected.
+          “{chat.title}” and its messages will be removed. Your documents and saved
+          details are not affected.
         </>
       ),
       confirmLabel: "Delete chat",
@@ -329,6 +358,11 @@ export default function App() {
   }
 
   function onExchange(question: string, result: AskResponse) {
+    void refreshChats();
+    // The first question of all creates its chat.
+    openChat.current ??= result.chat_id ?? null;
+    // Asked in a chat that is no longer open: it is saved there.
+    if (result.chat_id != null && result.chat_id !== openChat.current) return;
     setSavedChat((prev) => [
       ...prev,
       { role: "user", content: question, citations: [], sources: [] },
@@ -339,13 +373,107 @@ export default function App() {
         sources: result.sources,
       },
     ]);
-    void refreshChats();
   }
+
+  async function onAsk(question: string) {
+    handedQuestion.current = question;
+    if (savedChat.length) {
+      await onNewChat();
+    } else {
+      setChatKey((k) => k + 1);
+      setView("chat");
+    }
+  }
+
+  async function onAdd(kind: "files" | "folder") {
+    const paths = await chooseDocuments(kind);
+    if (paths.length) await addPaths(paths, kind);
+  }
+
+  async function addPaths(paths: string[], kind: "files" | "folder") {
+    setAdding(true);
+    const failed: string[] = [];
+    let reason = "";
+    try {
+      for (const path of paths) {
+        try {
+          const { skipped = [] } = await ingestPath(path);
+          failed.push(...skipped.map(docTitle));
+        } catch (error) {
+          failed.push(docTitle(path.split("/").pop() || path));
+          reason = error instanceof Error ? error.message : "";
+        }
+      }
+      await refreshStatus();
+      const added = paths.length - failed.length;
+      const done = kind === "folder" ? "Folder added" : `Added ${plural(added, "document")}`;
+      const unread = failed.length > 3 ? plural(failed.length, "file") : failed.join(", ");
+      if (!failed.length) showToast(done);
+      else if (paths.length === 1 && reason) showToast(`Couldn’t add ${failed[0]}. ${reason}`, "bad");
+      else showToast(`${done}. Couldn’t read ${unread}`, "bad");
+      const pending = await fetchReviews();
+      if (pending.some((review) => paths.some((path) => review.path.startsWith(path)))) {
+        setReviews(pending);
+        setReviewOpen(true);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn’t add those documents", "bad");
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  const asked = suggestions(library);
+  const folderNotice = status?.sync_paused ? (
+    <FolderPaused syncDir={status.sync_dir} onResumed={refreshStatus} onToast={showToast} />
+  ) : null;
+
+  // The window itself scrolls, so a new page would open as far down as the last one.
+  useLayoutEffect(() => {
+    // Braces matter: newer browsers return a promise here, and React would
+    // take it for a clean-up function and blank the window.
+    window.scrollTo(0, 0);
+  }, [view, showWizard]);
+
+  // Another page, or a document that has since been removed, closes the panel.
+  useEffect(() => setPreview(null), [view, showWizard]);
+  const previewing =
+    preview && library.documents.some((doc) => doc.path === preview) ? preview : null;
+  useEffect(() => {
+    if (!previewing || reviewOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreview(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewing, reviewOpen]);
+
+  // Shortcuts and drops wait while a dialog is open or the app isn't running yet.
+  const usable = !booting && !bootError && !!status && !reviewOpen && !confirming && !tokenOpen;
+  const go = (move: () => void) => {
+    setShowWizard(false);
+    move();
+  };
+  useShortcuts(usable, {
+    onNewChat: () => void onNewChat(),
+    onSettings: () => go(() => setView("settings")),
+    onSearch: () => {
+      go(() => setView("documents"));
+      requestAnimationFrame(() => document.getElementById("document-search")?.focus());
+    },
+    onBack: () => go(back),
+    onForward: () => go(forward),
+  });
+  const dropping = useFileDrop(usable && !adding, (paths) => {
+    // A name with no extension is taken to be a folder, for the message afterwards.
+    const folder = paths.some((path) => !/\.[a-z0-9]{1,8}$/i.test(path));
+    void addPaths(paths, folder ? "folder" : "files");
+  });
 
   if (needsMove) return <MoveToApplications />;
 
   return (
-    <div className="min-h-full bg-surface text-on-surface">
+    <div className="min-h-full text-on-surface">
       <Sidebar
         view={view}
         onNavigate={(next) => {
@@ -353,8 +481,7 @@ export default function App() {
           setView(next);
         }}
         documents={status?.documents ?? null}
-        chunks={status?.chunks ?? null}
-        facts={status?.facts ?? null}
+        attention={library.alerts.filter((a) => a.status !== "ok" && a.days_left >= -90).length}
         sync={
           conn === "bad" || bootError
             ? "offline"
@@ -370,29 +497,26 @@ export default function App() {
         onOpenChat={(id) => void onOpenChat(id)}
         onNewChat={() => void onNewChat()}
         onDeleteChat={onDeleteChat}
+        onToast={showToast}
       />
 
-      <div className="min-h-screen pl-sidebar">
-        <Topbar
-          conn={conn}
-          connLabel={connLabel}
-          alertsKey={status && !booting ? `${status.documents}:${status.chunks}` : ""}
-          pendingReviews={reviews.length}
-          showTitle={view === "chat" && !showWizard && !bootError}
-          showNewChat={view === "chat" && savedChat.length > 0 && !showWizard}
-          onNewChat={() => void onNewChat()}
-          onToast={showToast}
-          onOpenReviews={() => setReviewOpen(true)}
-          onRefresh={() => {
-            void refreshStatus()
-              .then(() => showToast("Refreshed"))
-              .catch((error) =>
-                showToast(error instanceof Error ? error.message : "Refresh failed", "bad"),
-              );
-          }}
-        />
-
-        <main className="pt-16">
+      <div
+        className={`ml-sidebar min-h-screen bg-surface ${
+          previewing ? "lg:pr-[calc((100vw-var(--spacing-sidebar))*0.46)]" : ""
+        }`}
+      >
+        {!bootError && !showWizard && !!status && (
+          <header className="sticky top-0 z-40 flex h-13 items-center justify-end bg-surface px-5">
+            <Bell
+              items={bellItems({ ...library, reviews })}
+              onOpenItem={(kind) => {
+                if (kind === "reviews") setReviewOpen(true);
+                else setView(kind === "expiry" ? "reminders" : "documents");
+              }}
+            />
+          </header>
+        )}
+        <main>
           {bootError && (
             <div className="mx-auto max-w-content px-6 py-10">
               <div className="rounded-2xl border border-error/30 bg-error-container/20 p-6 text-error">
@@ -414,57 +538,77 @@ export default function App() {
               onClose={() => {
                 sessionStorage.setItem("cogdex.wizardDismissed", "1");
                 setShowWizard(false);
-                setView("setup");
+                setView("settings");
               }}
               onStartIndexing={() => {
                 sessionStorage.setItem("cogdex.wizardDismissed", "1");
                 setShowWizard(false);
-                setView("memory");
+                setView("home");
               }}
             />
           )}
 
+          {!bootError && !showWizard && view === "home" && !!status && (
+            <HomeView
+              library={library}
+              ready={conn === "ok"}
+              adding={adding}
+              folderNotice={folderNotice}
+              pendingReviews={reviews.length}
+              onAsk={(question) => void onAsk(question)}
+              onAdd={(kind) => void onAdd(kind)}
+              onOpenReviews={() => setReviewOpen(true)}
+              onNavigate={setView}
+              previewing={previewing}
+              onPreview={setPreview}
+            />
+          )}
+          {!bootError && !showWizard && view === "home" && !status && (
+            <p className="flex h-screen animate-pulse items-center justify-center text-sm text-on-surface-variant">
+              Opening your documents…
+            </p>
+          )}
           {!bootError && !showWizard && view === "chat" && (
             <ChatView
               key={chatKey}
               saved={savedChat}
+              takeQuestion={() => {
+                const question = handedQuestion.current;
+                handedQuestion.current = null;
+                return question;
+              }}
+              suggestions={asked}
               onExchange={onExchange}
-              engineLabel={engineLabel}
-              engineOk={conn === "ok"}
               onAuthError={() => setTokenOpen(true)}
               onToast={showToast}
             />
           )}
-          {!bootError && !showWizard && view === "memory" && (
-            <MemoryView
-              syncTick={syncTick}
-              onAuthError={() => setTokenOpen(true)}
-              onToast={showToast}
-              onChanged={() => void refreshStatus()}
+          {!bootError && !showWizard && view === "documents" && (
+            <DocumentsView
+              documents={library.documents}
+              skipped={library.skipped}
+              syncDir={status?.sync_dir ?? null}
+              folderMissing={!!status?.sync_dir_missing}
+              folderNotice={folderNotice}
+              adding={adding}
               pendingReviews={reviews.length}
-              onNeedReview={(pending) => {
-                setReviews(pending);
-                setReviewOpen(true);
-              }}
-              onNotifyNow={async () => {
-                try {
-                  const count = await deliverDueNotices();
-                  showToast(
-                    count
-                      ? `Sent ${count} notification${count === 1 ? "" : "s"} from Cogdex`
-                      : "No expiry alerts due. macOS may also need notification permission for Cogdex.",
-                  );
-                } catch (error) {
-                  showToast(error instanceof Error ? error.message : "Couldn't notify", "bad");
-                }
-              }}
+              onAdd={(kind) => void onAdd(kind)}
+              onOpenReviews={() => setReviewOpen(true)}
+              previewing={previewing}
+              onPreview={setPreview}
             />
           )}
-          {!bootError && !showWizard && view === "setup" && (
-            <SetupView
+          {!bootError && !showWizard && view === "people" && (
+            <PeopleView facts={library.facts} onChanged={refreshStatus} onToast={showToast} />
+          )}
+          {!bootError && !showWizard && view === "reminders" && (
+            <RemindersView alerts={library.alerts} previewing={previewing} onPreview={setPreview} />
+          )}
+          {!bootError && !showWizard && view === "settings" && (
+            <SettingsView
               status={status}
-              onStatus={setStatus}
-              onAuthError={() => setTokenOpen(true)}
+              ready={conn === "ok"}
+              onChanged={refreshStatus}
               onToast={showToast}
               onOpenWizard={() => {
                 sessionStorage.removeItem("cogdex.wizardDismissed");
@@ -475,6 +619,12 @@ export default function App() {
         </main>
       </div>
 
+      {previewing && (
+        <aside className="fixed inset-y-0 left-sidebar right-0 z-40 border-l border-outline-variant/50 lg:left-auto lg:w-[calc((100vw-var(--spacing-sidebar))*0.46)]">
+          <DocumentPreview path={previewing} onClose={() => setPreview(null)} />
+        </aside>
+      )}
+
       {reviewOpen && reviews.length > 0 && (
         <ReviewDialog
           reviews={reviews}
@@ -483,6 +633,8 @@ export default function App() {
           onToast={showToast}
         />
       )}
+
+      {dropping && <DropOverlay />}
 
       <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
 

@@ -4,6 +4,7 @@ import type {
   BackendInfo,
   ChatSummary,
   ChatTurn,
+  DocumentPreviewInfo,
   DocumentRow,
   DueNotice,
   ExpiryAlert,
@@ -91,10 +92,12 @@ export async function reloadTokenFromDisk(): Promise<string | null> {
   return next;
 }
 
-export async function api<T>(
+type RequestOptions = { method?: string; body?: unknown };
+
+async function request(
   path: string,
-  { method = "GET", body }: { method?: string; body?: unknown } = {},
-): Promise<T> {
+  { method = "GET", body }: RequestOptions = {},
+): Promise<Response> {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
@@ -114,7 +117,11 @@ export async function api<T>(
     }
     throw new ApiError(detail, response.status);
   }
+  return response;
+}
 
+export async function api<T>(path: string, options?: RequestOptions): Promise<T> {
+  const response = await request(path, options);
   if (response.status === 204) return null as T;
   return response.json() as Promise<T>;
 }
@@ -123,12 +130,13 @@ export async function api<T>(
  * Like api(), but on 401/403 once reloads the on-disk token and retries.
  * Avoids the paste dialog when serve rotated the token file.
  */
-export async function apiWithTokenRetry<T>(
-  path: string,
-  options?: { method?: string; body?: unknown },
-): Promise<T> {
+export function apiWithTokenRetry<T>(path: string, options?: RequestOptions): Promise<T> {
+  return withTokenRetry(() => api<T>(path, options));
+}
+
+async function withTokenRetry<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await api<T>(path, options);
+    return await call();
   } catch (error) {
     if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) {
       throw error;
@@ -136,8 +144,20 @@ export async function apiWithTokenRetry<T>(
     clearToken();
     const next = await reloadTokenFromDisk();
     if (!next) throw error;
-    return api<T>(path, options);
+    return call();
   }
+}
+
+/** How a document can be shown: as pictures of its pages, or as text. */
+export function fetchPreview(path: string): Promise<DocumentPreviewInfo> {
+  return apiWithTokenRetry("/documents/preview", { method: "POST", body: { path } });
+}
+
+/** A picture of one page, counted from 1. */
+export function fetchPage(path: string, page: number): Promise<Blob> {
+  return withTokenRetry(async () =>
+    (await request("/documents/page", { method: "POST", body: { path, page } })).blob(),
+  );
 }
 
 export async function ask(question: string, history: ChatTurn[]) {
@@ -159,10 +179,7 @@ export async function claimDueNotices() {
 }
 
 export async function fetchSavedChat() {
-  const data = await apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>(
-    "/chat",
-  );
-  return data.messages;
+  return apiWithTokenRetry<{ messages: SavedMessage[]; chat_id: number | null }>("/chat");
 }
 
 export async function fetchChats() {
@@ -255,7 +272,12 @@ export async function fetchFacts() {
 }
 
 export async function ingestPath(path: string) {
-  return apiWithTokenRetry<{ path: string; chunks_indexed: number; reviews: Review[] }>(
+  return apiWithTokenRetry<{
+    path: string;
+    chunks_indexed: number;
+    reviews: Review[];
+    skipped?: string[];
+  }>(
     "/ingest",
     {
       method: "POST",

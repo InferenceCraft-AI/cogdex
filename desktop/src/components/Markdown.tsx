@@ -15,21 +15,21 @@ const components: Components = {
   ),
   a: ({ children }) => <span className="underline">{children}</span>,
   table: ({ children }) => (
-    <div className="overflow-x-auto rounded-lg border border-outline-variant/20">
+    <div className="overflow-x-auto rounded-lg border border-outline-variant">
       <table className="w-full border-collapse text-left text-sm">{children}</table>
     </div>
   ),
   thead: ({ children }) => <thead className="bg-surface-container-high">{children}</thead>,
   th: ({ children }) => (
-    <th className="whitespace-nowrap px-3 py-2 text-[12px] font-medium uppercase tracking-wide text-on-surface-variant">
+    <th className="whitespace-nowrap px-3 py-2 text-[12px] font-medium text-on-surface-variant">
       {children}
     </th>
   ),
   tr: ({ children }) => (
-    <tr className="border-t border-outline-variant/10 first:border-t-0">{children}</tr>
+    <tr className="border-t border-outline-variant/60 first:border-t-0">{children}</tr>
   ),
   td: ({ children }) => (
-    <td className="whitespace-nowrap px-3 py-2 font-mono text-[13px] text-on-surface">
+    <td className="whitespace-nowrap px-3 py-2 text-sm text-on-surface">
       {children}
     </td>
   ),

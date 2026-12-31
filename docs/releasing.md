@@ -34,7 +34,7 @@ Install instructions live at [cogdex.app/install.html](https://cogdex.app/instal
 
 ## Ship an update
 
-Installed copies do **not** check for updates on their own. In **Setup → Check
+Installed copies do **not** check for updates on their own. In **Settings → Check
 for updates**, the app reads `https://cogdex.app/latest.json`. If a newer build
 exists, a card shows the version and what changed (the note you pass to the
 release script). Nothing downloads until the user clicks **Update**. Updates

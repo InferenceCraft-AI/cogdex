@@ -1,16 +1,22 @@
 import hashlib
+import logging
 import os
 import re
 import sqlite3
 import subprocess
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlite_vec import serialize_float32
 
-from cogdex import taxform
+from cogdex import office, pdfform, scan, taxform
 from cogdex.config import Settings, get_settings
+from cogdex.inference.ollama import OllamaError
+from cogdex.cards import correct_scan
 from cogdex.mrz import prepend_summary
+
+logger = logging.getLogger(__name__)
 
 # iPhone photos are HEIC. macOS `sips` converts them before OCR.
 HEIC_SUFFIXES = {".heic", ".heif"}
@@ -26,7 +32,7 @@ SUPPORTED_SUFFIXES = {
     ".md",
     ".markdown",
     ".pdf",
-} | IMAGE_SUFFIXES | TEXTUTIL_SUFFIXES
+} | IMAGE_SUFFIXES | TEXTUTIL_SUFFIXES | office.SUFFIXES
 
 EXCLUDED_DIR_NAMES = {".git", "node_modules", "__pycache__", ".cogdex"}
 
@@ -76,6 +82,16 @@ _FTS_STOPWORDS = frozenset({
     "which", "who", "whom", "this", "that", "these", "those", "am", "i", "me",
     "we", "you", "he", "she", "it", "they", "how", "where", "why", "as", "also",
 })
+
+
+def _name_words(path: str) -> list[str]:
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", Path(path).stem)
+    return re.findall(r"[^\W\d_]{3,}", spaced.lower())
+
+
+def _same_word(asked: str, named: str) -> bool:
+    """ "receipts" and "receipt", but not "car" and "care"."""
+    return asked.removesuffix("s") == named.removesuffix("s")
 
 
 def _fts_query(query: str) -> str:
@@ -216,6 +232,13 @@ def filename_first_name(source: str | None) -> str | None:
         if len(token) >= 3 and token.casefold() not in _FILENAME_KIND:
             return token.upper()
     return None
+
+
+# What only the person's own ID settles. A wedding record's date is not a birthday.
+_ASKS_FOR_ID = re.compile(
+    r"\bpassport|\bdriver'?s?\b|\blicen[cs]e|\bvisa\b|\bbirthday|\bdate of birth|\bdob\b|\bborn\b|\bhow old\b|\bage\b",
+    re.IGNORECASE,
+)
 
 
 def identity_score(content: str, tokens: list[str], source: str | None = None) -> int:
@@ -444,6 +467,15 @@ class NoReadableText(ValueError):
     """The document opened but holds no text, not even by OCR."""
 
 
+class EngineRejectedText(ValueError):
+    """The engine is running, but fails on this document's text every time."""
+
+
+# Pieces of a document sent for embedding at once. All of a long lease in a single
+# request could outlast the time limit, and would then fail on every attempt.
+EMBED_BATCH = 16
+
+
 class SemanticMemory:
     """Chunk, embed, and search documents via sqlite-vec."""
 
@@ -481,12 +513,30 @@ class SemanticMemory:
 
     def _embed_documents(self, texts: list[str], *, title: str | None = None) -> list[list[float]]:
         model = self.settings.embedding_model
-        return self.embed(
-            [
-                format_for_embedding(text, model, role="document", title=title)
-                for text in texts
-            ]
-        )
+        prompts = [
+            format_for_embedding(text, model, role="document", title=title) for text in texts
+        ]
+        embeddings: list[list[float]] = []
+        for start in range(0, len(prompts), EMBED_BATCH):
+            embeddings += self._embed_or_reject(prompts[start : start + EMBED_BATCH])
+        return embeddings
+
+    def _embed_or_reject(self, prompts: list[str]) -> list[list[float]]:
+        """Embed, telling "the engine is down" from "it cannot take this text".
+
+        The first is worth waiting for (OllamaError). Waiting on the second would
+        hold up every document behind it for good (EngineRejectedText).
+        """
+        try:
+            return self.embed(prompts)
+        except OllamaError as exc:
+            logger.info("Embedding failed; checking the engine: %s", exc)
+        # Raises OllamaError itself when the engine is the problem.
+        self.embed(["Is the engine running?"])
+        try:
+            return self.embed(prompts)
+        except OllamaError as exc:
+            raise EngineRejectedText("The assistant can’t process the text in this file.") from exc
 
     def _embed_query(self, query: str) -> list[float]:
         model = self.settings.embedding_model
@@ -500,6 +550,8 @@ class SemanticMemory:
             text = self._ocr_image(path)
         elif suffix in TEXTUTIL_SUFFIXES:
             text = self._read_via_textutil(path)
+        elif suffix in office.SUFFIXES:
+            text = office.read(path)
         else:
             text = path.read_text(encoding="utf-8", errors="replace")
 
@@ -548,7 +600,10 @@ class SemanticMemory:
         import pypdfium2 as pdfium
 
         try:
-            return pdfium.PdfDocument(path)
+            doc = pdfium.PdfDocument(path)
+            # Has to come before any page is opened, to see what was typed into a form.
+            doc.init_forms()
+            return doc
         except pdfium.PdfiumError as exc:
             if "password" in str(exc).lower():
                 raise PasswordRequired(
@@ -582,6 +637,9 @@ class SemanticMemory:
                 has_images = self._pdf_page_has_images(page)
                 if self._pdf_text_layer_is_sparse(text, has_images=has_images):
                     text = self._ocr_page(page)
+                form = getattr(doc, "formenv", None)
+                if form:
+                    text = "\n".join([*pdfform.filled_in(form, page), text]).strip()
                 if text:
                     pages.append(text)
         finally:
@@ -606,40 +664,32 @@ class SemanticMemory:
         return False
 
     def _ocr_image(self, path: Path) -> str:
-        try:
-            from ocrmac import ocrmac
-            from PIL import Image
-        except ImportError as exc:
-            raise RuntimeError(
-                "Image OCR requires ocrmac (macOS Apple Vision). Run `uv sync`."
-            ) from exc
+        from PIL import Image, ImageSequence
 
         image_path, cleanup = _prepare_image(path)
         try:
-            image = Image.open(image_path).convert("RGB")
+            with Image.open(image_path) as image:
+                # A scanner saves several pages in one TIFF. The extra pictures inside
+                # an iPhone photo are not pages.
+                frames = ImageSequence.Iterator(image) if image.format == "TIFF" else [image]
+                pages = [self._ocr(frame.convert("RGB")) for frame in frames]
         finally:
             if cleanup is not None:
                 cleanup.unlink(missing_ok=True)
-        annotations = ocrmac.OCR(image, recognition_level="accurate").recognize()
-        text = "\n".join(text for text, *_ in annotations).strip()
-        return self._clean_ocr_text(text)
+        return "\n\n".join(filter(None, pages))
 
     def _ocr_page(self, page) -> str:
         """Fallback for scanned PDFs via Apple Vision (macOS)."""
+        # PDF canvas units are 1/72 inch, so 300 DPI is a scale of 300/72.
+        return self._ocr(page.render(scale=300 / 72).to_pil().convert("RGB"))
+
+    def _ocr(self, image) -> str:
         try:
-            from ocrmac import ocrmac
+            return self._clean_ocr_text(scan.read(image))
         except ImportError as exc:
             raise RuntimeError(
-                "This PDF has no text layer. Install OCR support with `uv sync` "
-                "(requires macOS Apple Vision)."
+                "Reading scans needs Apple Vision (macOS). Run `uv sync`."
             ) from exc
-
-        # PDF canvas units are 1/72 inch, so 300 DPI is a scale of 300/72.
-        bitmap = page.render(scale=300 / 72)
-        image = bitmap.to_pil().convert("RGB")
-        annotations = ocrmac.OCR(image, recognition_level="accurate").recognize()
-        text = "\n".join(text for text, *_ in annotations).strip()
-        return self._clean_ocr_text(text)
 
     def _clean_ocr_text(self, text: str) -> str:
         """Fix high-confidence OCR misreads without inventing new facts."""
@@ -656,9 +706,16 @@ class SemanticMemory:
         }
         for bad, good in replacements.items():
             text = text.replace(bad, good)
-        return text
+        return correct_scan(text)
 
-    def ingest_file(self, path: Path) -> int:
+    def ingest_file(self, path: Path, *, reread: bool = False) -> int:
+        """Index one file. ``reread`` indexes it again even if its text is unchanged.
+
+        Nothing is written until the file has been read and embedded, so a failure
+        leaves any earlier version in place.
+        """
+        # When reading began, not ended: an edit made meanwhile is newer than this.
+        started = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
         text = self.read_text(path)
         if not text.strip():
             raise NoReadableText(
@@ -672,8 +729,11 @@ class SemanticMemory:
             "SELECT 1 FROM documents WHERE path = ? AND content_hash = ?",
             (str(path), content_hash),
         ).fetchone()
-        if existing:
+        if existing and not reread:
             self.conn.execute("DELETE FROM skipped_files WHERE path = ?", (str(path),))
+            self.conn.execute(
+                "UPDATE documents SET indexed_at = ? WHERE path = ?", (started, str(path))
+            )
             return 0
 
         chunks = self.chunk_text(text)
@@ -705,13 +765,13 @@ class SemanticMemory:
         self.conn.execute("DELETE FROM skipped_files WHERE path = ?", (str(path),))
         self.conn.execute(
             """
-            INSERT INTO documents (path, content_hash)
-            VALUES (?, ?)
+            INSERT INTO documents (path, content_hash, indexed_at)
+            VALUES (?, ?, ?)
             ON CONFLICT(path) DO UPDATE SET
                 content_hash = excluded.content_hash,
-                indexed_at = datetime('now')
+                indexed_at = excluded.indexed_at
             """,
-            (str(path), content_hash),
+            (str(path), content_hash, started),
         )
         from cogdex.review import upsert_from_text
 
@@ -739,6 +799,34 @@ class SemanticMemory:
         ).fetchall()
         return {row["path"]: row["indexed_at"] for row in rows}
 
+    def same_document(self, path: str) -> str | None:
+        """Another indexed file on disk with the same text: a new name, or a copy."""
+        rows = self.conn.execute(
+            "SELECT other.path FROM documents gone JOIN documents other"
+            " ON other.content_hash = gone.content_hash AND other.path != gone.path"
+            " WHERE gone.path = ? ORDER BY other.id DESC",
+            (path,),
+        ).fetchall()
+        return next((row[0] for row in rows if os.path.isfile(row[0])), None)
+
+    def move_details(self, old: str, new: str) -> None:
+        """Hand everything saved from ``old`` to ``new``, the same document elsewhere."""
+        from cogdex.memory.episodic import EpisodicMemory
+
+        EpisodicMemory(self.conn).move_document(old, new)
+        # Already checked or declined under the old name: do not ask again.
+        answered = self.conn.execute(
+            "SELECT 1 FROM reviews WHERE path = ? AND status != 'pending'", (old,)
+        ).fetchone()
+        if answered:
+            self.conn.execute(
+                "DELETE FROM reviews WHERE path = ? AND status = 'pending'", (new,)
+            )
+            self.conn.execute("UPDATE OR IGNORE reviews SET path = ? WHERE path = ?", (new, old))
+        self.conn.execute(
+            "UPDATE OR IGNORE expiry_notices SET path = ? WHERE path = ?", (new, old)
+        )
+
     def remove_path(self, path: Path) -> int:
         """Forget a file, or every document under a folder. Returns documents removed."""
         paths = list(self.indexed_under(path))
@@ -765,8 +853,11 @@ class SemanticMemory:
         self.conn.execute("DELETE FROM reviews")
         return removed
 
-    def ingest_path(self, path: Path) -> int:
-        """Ingest a file, or every supported file under a directory."""
+    def ingest_path(self, path: Path, skipped: list[Path] | None = None) -> int:
+        """Ingest a file, or every supported file under a directory.
+
+        In a directory, a file that cannot be read is added to ``skipped``.
+        """
         if path.is_file():
             return self.ingest_file(path)
         if not path.is_dir():
@@ -778,9 +869,12 @@ class SemanticMemory:
                 continue
             try:
                 total += self.ingest_file(file)
-            except ValueError:
-                # No extractable text; skip rather than abort the whole directory.
-                continue
+            except (OllamaError, sqlite3.Error):
+                raise
+            except Exception as exc:  # noqa: BLE001 — one bad file must not stop the rest
+                logger.info("Skipped %s: %s", file.name, type(exc).__name__)
+                if skipped is not None:
+                    skipped.append(file)
         return total
 
     def search(self, query: str, k: int | None = None) -> list[dict]:
@@ -823,12 +917,86 @@ class SemanticMemory:
         # is named after the subject, so the words of the question that are not
         # anyone's name pull it back in. The words decide, not a list of
         # document types.
+        # A pay stub or a phone bill prints the name too, without being an ID. Left
+        # out, "Maya's vacation days" was looked up in Maya's passport.
+        primary = self._with_papers_naming(query, tokens, primary, k)
         subject = self._subject_chunks(query, k, covered=primary)
         if subject:
             seen = {_chunk_key(chunk) for chunk in subject}
             rest = [chunk for chunk in primary if _chunk_key(chunk) not in seen]
             return (subject + rest)[:k]
         return primary[:k]
+
+    def _with_papers_naming(
+        self, query: str, tokens: list[str], primary: list[dict], k: int
+    ) -> list[dict]:
+        """``primary``, and the best passages of other papers that print the person's name."""
+        if _ASKS_FOR_ID.search(query):
+            return primary
+        names = [
+            token for token in tokens
+            if any(identity_score(c["content"], [token], c.get("source_path")) >= _IDENTITY_PRIMARY for c in primary)
+        ]
+        own = {chunk.get("source_path") for chunk in primary}
+        naming: dict[str, str] = {}
+        for token in names:
+            for row in self._rows_for_word(token):
+                path = row["source_path"]
+                # Somebody else's passport names a parent or a spouse. It is not theirs.
+                if path and path not in own and path not in naming:
+                    first = self.chunks_for([path], limit=1)
+                    naming[path] = f"{Path(path).name}\n{first[0]['content'] if first else ''}"
+        papers = {path for path, head in naming.items() if not _ID_DOCUMENT.search(head)}
+        if not papers:
+            return primary
+        ranked = self._fuse([self._by_vector(query, 60), self._by_keyword(query, 60)], 60)
+        others = [chunk for chunk in ranked if chunk.get("source_path") in papers][: k // 2]
+        wanted = {_chunk_key(chunk) for chunk in others}
+        # In the order the question matches them, so an ID still leads for its own fields.
+        rank = {_chunk_key(chunk): at for at, chunk in enumerate(ranked)}
+        keep = [c for c in primary if _chunk_key(c) not in wanted][: k - len(others)]
+        return sorted([*keep, *others], key=lambda c: rank.get(_chunk_key(c), len(ranked)))
+
+    def likeliest_documents(self, query: str, hits: list[dict], limit: int = 3) -> list[str]:
+        """Files to read on their own when the usual passages held no answer.
+
+        A photo called "Cafe lunch receipt" does not say any of those words itself,
+        so a file whose name answers to the question comes before the best passages.
+        """
+        words = {
+            word for word in re.findall(r"[^\W\d_]{3,}", query.lower()) if word not in _FTS_STOPWORDS
+        }
+        paths = [
+            row["source_path"]
+            for row in self.conn.execute("SELECT DISTINCT source_path FROM chunks")
+            if row["source_path"]
+        ]
+        named: dict[str, set[str]] = {}
+        for path in paths:
+            for word in words:
+                if any(_same_word(word, part) for part in _name_words(path)):
+                    named.setdefault(word, set()).add(path)
+        scores: dict[str, float] = {}
+        for files in named.values():
+            for path in files:
+                scores[path] = scores.get(path, 0) + 1 / len(files)
+        # Half a point: one word that at most two files share.
+        by_name = sorted((p for p in scores if scores[p] >= 0.5), key=lambda p: (-scores[p], p))
+        by_text = [hit["source_path"] for hit in hits if hit.get("source_path")]
+        first = by_name[:1] + by_text[:1] + by_name[1:2] + by_text
+        return list(dict.fromkeys(first))[:limit]
+
+    def best_passages(self, query: str, source: str, limit: int = 8) -> list[dict]:
+        """One document's passages for ``query``, in reading order; all of a short one."""
+        whole = self.chunks_for([source], limit=limit + 1)
+        if len(whole) <= limit:
+            return whole
+        rankings = [
+            [hit for hit in ranking if hit.get("source_path") == source]
+            for ranking in (self._by_vector(query, 200), self._by_keyword(query, 200))
+        ]
+        best = self._fuse(rankings, limit) or whole[:limit]
+        return sorted(best, key=lambda hit: hit.get("chunk_index") or 0)
 
     def someone_elses_id(self, query: str, cited: list[str], chunks: list[dict]) -> bool:
         """True when an ID document behind an answer belongs to someone not asked about.

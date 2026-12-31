@@ -17,6 +17,34 @@ contains them, so a small model cannot mislabel it. Nothing is cited when the
 answer isn't in your documents; Cogdex replies "I couldn't find that in your
 indexed documents."
 
+Every name, number, date and code in an answer the model writes is then looked up in the
+documents it came from. A line that states something they do not print is left out, and
+if that is the answer itself, Cogdex says it couldn't find it. Letters and other new text
+are not checked. The check cannot judge an ordinary word, or a printed value given the
+wrong label, so compare anything important with the document.
+
+Asked about one place, Cogdex does not give what is printed for another: the cabin's wifi
+password is not the one at home.
+
+An amount is compared with the label printed beside it, so a lease's rent is not given as its
+deposit. If the page gives one other amount for what was asked, that one is used.
+
+Asked for one fact, Cogdex gives that fact and leaves out what the model wrote after it,
+unless that adds to the answer or limits it. Lists, summaries and letters are not cut.
+
+A value printed beside its label, on any kind of document, is read from the page without the
+model: "Policy number", "Due date", "DL". Every word of the question has to be the label, the
+kind of document or the person, and only one value may fit. Otherwise the model answers, and
+its answer is checked as described here. A value you corrected when saving it is used instead.
+
+I-94 numbers, visa types and the address in an Indian passport are copied from the
+document without the model.
+
+Choosing a source opens the document beside the answer. Choosing one in Home, Documents or
+Expiry dates opens it beside the list. macOS draws PDFs, photos and
+scans as they look in Preview; other files are shown as text. Only documents already in
+Cogdex can be shown.
+
 ## Passports
 
 OCR reads a passport bio-data page badly, because the Hindi and English labels sit in
@@ -50,6 +78,18 @@ passports. A field whose check digit fails is dropped rather than guessed, and i
 passport number itself fails nothing is emitted at all. Only TD3 (the two-line, 
 44-character passport layout) is decoded; ID-card layouts TD1 and TD2 are not.
 
+A scan often cuts off some of the `<` filler that ends each line. Such a line is still
+decoded if the passport number and the birth date both pass their check digits.
+A first letter OCR dropped is put back from the number printed on the page, if all three
+check digits then pass.
+Without coded lines, and on visas, licences and I-797 notices, the details printed beside
+their labels are offered. A number that is unclear is left blank.
+
+A visa, an approval notice and a passport each have an expiry date, so the date in an
+answer about a passport, visa or driver's licence is checked against that kind of
+document. If it came from another one, Cogdex gives the right document's date, or says
+it could not find one.
+
 ## Dates
 
 Ask for an age or whether something has expired and you get a real answer:
@@ -77,6 +117,7 @@ DATE REFERENCE (already calculated for you, do not do date maths yourself):
 ```
 
 `DD/MM/YYYY`, `MM/DD/YYYY`, `YYYY-MM-DD`, `15 JAN 2024`, and `March 4, 2001` are
-all recognised. Purely numeric dates are read day-first, and when the month-first
-reading is also a valid date both are shown so the model can pick using the rest
-of the document — useful when Indian and US paperwork sit in the same index.
+all recognised. A numeric date such as 03/12/2029 is read the way its own document
+writes dates: another date on the page that only works one way (24/12/2019) decides
+it, then the country the document is from. If the page gives no clue at all, the
+region set on the Mac decides, and the other reading is shown to the model as well.

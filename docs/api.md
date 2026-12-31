@@ -20,7 +20,9 @@ main ones are below.
 | `POST`   | `/ask`           | RAG answer with citations and sources         |
 | `POST`   | `/ingest`        | Index a file or directory                     |
 | `GET`    | `/documents`     | Indexed documents with chunk counts           |
-| `POST`   | `/reindex`       | Clear the index and re-ingest                 |
+| `POST`   | `/documents/preview` | How a document can be shown: page count or text |
+| `POST`   | `/documents/page` | One page of a PDF or photo, as a JPEG         |
+| `POST`   | `/reindex`       | Read every document again; `path` indexes only that |
 | `DELETE` | `/index`         | Clear documents and chunks, keeping facts     |
 | `GET`    | `/facts`         | List facts, filter by `subject` / `predicate` |
 | `POST`   | `/facts`         | Store a fact                                  |

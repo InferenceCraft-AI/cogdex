@@ -11,10 +11,11 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
 from cogdex import travel
-from cogdex.dates import _infer_order, _scan, _settle
+from cogdex.dates import _scan, _settle, date_order
 
 # The label and then its date, within a short window: OCR often puts the value on
 # the next line ("Expiration Date\n14OCT2028"), and bilingual passports put a whole
@@ -84,7 +85,7 @@ def _compact_dates(window: str) -> list[tuple[int, date]]:
     return found
 
 
-def _first_date(window: str, order: str | None) -> date | None:
+def _first_date(window: str, order: str) -> date | None:
     candidates = [
         (start, _settle(resolved, order).primary) for start, _, resolved in _scan(window)
     ]
@@ -98,7 +99,7 @@ def expiry_date(text: str) -> date | None:
     if mrz:
         return date(int(mrz[1]), int(mrz[2]), int(mrz[3]))
 
-    order = _infer_order(text)
+    order = date_order(text)
     found: list[date] = []
     for m in _LABEL.finditer(text):
         before = text[max(0, m.start() - 40) : m.start()]
@@ -136,7 +137,9 @@ def _display_name(path: str) -> str:
     """ "DylanWalter_Hayes_DriversLicence.pdf" -> "Dylan Walter Hayes Drivers Licence"."""
     spaced = re.sub(r"[_-]+", " ", Path(path).stem)
     spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", spaced)
-    return re.sub(r"(?<=[a-z]{2})(?=(?:19|20)\d\d\b)", " ", spaced).strip()
+    spaced = re.sub(r"(?<=[a-z]{2})(?=(?:19|20)\d\d\b)", " ", spaced).strip()
+    # "106 Drivers Licence Leo": a scan number says nothing. A year does.
+    return re.sub(r"^(?!(?:19|20)\d\d\b)\d{1,4}\s+(?=[A-Za-z]{2})", "", spaced)
 
 
 # "Which of our documents expire in the next 12 months?", "What expires this year?",
@@ -256,6 +259,54 @@ def answer(question: str, documents: dict[str, str], today: date) -> tuple[str, 
     return f"{lead}\n\n{table}", list(dict.fromkeys(Path(e.path).name for e in chosen))
 
 
+_POLICY_TERM = re.compile(
+    r"\bpolicy\s+(?:expiration|expiry|period|term)\b|\b(?:expiration|expiry)\s+date\b",
+    re.IGNORECASE,
+)
+_BETWEEN_TERM_DATES = re.compile(r"\s*(?:to|until|thru|through|-|–)?\s*", re.IGNORECASE)
+
+
+def policy_end_date(text: str) -> date | None:
+    """The date an insurance policy ends, or None if the page does not make it clear.
+
+    ``text`` must be from an insurance document. Declarations pages print the labels
+    in one column and the dates in another, so no label sits beside its date. The
+    policy term still shows: a start date and then an end date six or twelve months
+    later.
+    """
+    return expiry_date(text) or _policy_term_end(text)
+
+
+def _policy_term_end(text: str) -> date | None:
+    if not _POLICY_TERM.search(text):
+        return None
+    order = date_order(text)
+    dates = [
+        (start, end, _settle(resolved, order).primary) for start, end, resolved in _scan(text)
+    ]
+    ends = {
+        last
+        for (_, stop, first), (start, _, last) in pairwise(dates)
+        if _BETWEEN_TERM_DATES.fullmatch(text[stop:start])
+        and first.day == last.day
+        and (last.year - first.year) * 12 + last.month - first.month in (6, 12)
+    }
+    return ends.pop() if len(ends) == 1 else None
+
+
+def unlabelled_policy_end(text: str) -> date | None:
+    """When a policy ends, if only its term shows it. None for anything else.
+
+    Readers of the page, the model included, miss this date without help.
+    """
+    # insurance.py imports this module.
+    from cogdex import insurance
+
+    if expiry_date(text) or not insurance.classify(text):
+        return None
+    return _policy_term_end(text)
+
+
 def _count(n: int) -> str:
     words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
     return words[n] if n < len(words) else str(n)
@@ -267,7 +318,10 @@ def find_expiries(documents: dict[str, str]) -> list[Expiry]:
     for path, text in documents.items():
         if travel.is_travel_history(text):
             continue
+        kind = _kind(Path(path).name, text)
         when = expiry_date(text)
+        if not when:
+            when, kind = unlabelled_policy_end(text), "Insurance"
         if when:
-            found.append(Expiry(path, _display_name(path), _kind(Path(path).name, text), when))
+            found.append(Expiry(path, _display_name(path), kind, when))
     return sorted(found, key=lambda e: e.expires_on)

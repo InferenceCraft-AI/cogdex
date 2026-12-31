@@ -18,8 +18,15 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import pairwise
 
+from cogdex import cards
+
 LINE_LENGTH = 44
 _LINE = re.compile(r"^[A-Z0-9<]{44}$")
+# A scan often loses or adds some of the "<" filler that ends each line. Everything
+# worth reading is in the first 28 characters of the second.
+# Germany's code is "D<<".
+_NAME_LINE = re.compile(r"^P[A-Z<][A-Z][A-Z<]{2}[A-Z0-9<]{20,45}$")
+_LOOSE_LINE = re.compile(r"^[A-Z0-9<]{28,48}$")
 
 # Two-digit years are ambiguous. A birth year cannot be in the future, and
 # passports are not issued with expiry dates a lifetime away, so the split at 70
@@ -88,14 +95,37 @@ def _split_names(line: str) -> tuple[str, str]:
 
 
 def _candidate_lines(text: str) -> list[tuple[str, str]]:
-    """Consecutive pairs of 44-character MRZ-shaped lines."""
-    lines = [line.replace(" ", "").upper() for line in text.splitlines()]
+    """Consecutive pairs of MRZ-shaped lines."""
+    # A scan can take the leading "P" for a rouble sign, and "<" for a quotation mark.
+    lines = [re.sub(r"^\u20bd(?=<)", "P", line.replace(" ", "").replace("\u00ab", "<")).upper() for line in text.splitlines()]
     lines = [line for line in lines if line]
     return [
         (first, second)
         for first, second in pairwise(lines)
-        if _LINE.match(first) and _LINE.match(second) and first.startswith("P")
+        if (_LINE.match(first) and _LINE.match(second) and first.startswith("P"))
+        or (_NAME_LINE.match(first) and "<<" in first and _LOOSE_LINE.match(second))
     ]
+
+
+def _with_lost_first_letter(second: str, text: str) -> str:
+    """Put back a first letter OCR dropped, if the page prints the number in full.
+
+    Used only when all three check digits then pass, and only one letter fits.
+    """
+    if _verified(second[0:9], second[9]):
+        return second
+    printed = re.findall(r"(?<![A-Z0-9])[A-Z][A-Z0-9]{6,8}(?![A-Z0-9])", text.upper())
+    repaired = {
+        number[0] + second for number in printed if second.startswith(number[1:])
+    }
+    whole = [
+        line
+        for line in repaired
+        if _verified(line[0:9], line[9])
+        and _verified(line[13:19], line[19])
+        and _verified(line[21:27], line[27])
+    ]
+    return whole[0] if len(whole) == 1 else second
 
 
 def parse(text: str, today: date | None = None) -> Passport | None:
@@ -107,11 +137,19 @@ def parse(text: str, today: date | None = None) -> Passport | None:
     now = today or datetime.now().astimezone().date()
 
     for first, second in _candidate_lines(text):
+        second = _with_lost_first_letter(second, text)
         number_field = second[0:9]
         if not _verified(number_field, second[9]):
             continue
 
+        if second[20:21].isdigit() and _verified(second[13:19], second[19]) and _verified(second[20:26], second[26]):
+            # The scan lost the letter for the sex, so all after it moved up by one.
+            second = f"{second[:20]}<{second[20:]}"
         birth_field, expiry_field = second[13:19], second[21:27]
+        # On a line of the wrong length, a character may be missing from the middle.
+        # The birth date's own check digit shows that nothing has shifted.
+        if len(second) != LINE_LENGTH and not _verified(birth_field, second[19]):
+            continue
         surname, given_names = _split_names(first)
         sex = second[20] if second[20] in {"M", "F"} else None
 
@@ -163,5 +201,8 @@ def prepend_summary(text: str, today: date | None = None) -> str:
     """
     passport = parse(text, today)
     if passport is None:
-        return text
-    return f"{summary_block(passport)}\n\n{text}"
+        card = cards.details(text)
+        return f"{card}\n\n{text}" if card else text
+    extras = cards.passport_extras(text, passport.birth_date, passport.expiry_date)
+    block = "\n".join([summary_block(passport), *(f"{label}: {value}" for label, value in extras)])
+    return f"{block}\n\n{text}"

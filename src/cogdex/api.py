@@ -9,9 +9,10 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from cogdex import preview
 from cogdex.agent import Agent
 from cogdex.api_models import (
     AlertsResponse,
@@ -33,6 +34,9 @@ from cogdex.api_models import (
     IngestResponse,
     ModelStatus,
     PrepareResponse,
+    PreviewPageRequest,
+    PreviewRequest,
+    PreviewResponse,
     ProfileResponse,
     ProfileUpdate,
     ReindexRequest,
@@ -52,7 +56,8 @@ from cogdex.api_models import (
     SyncJobsResponse,
 )
 from cogdex.config import get_settings
-from cogdex.db.connection import Database, connect
+from cogdex.db.connection import Database, connect, scrub, scrub_if_pending
+from cogdex.erase import clear_logs, forget_documents, forget_everything
 from cogdex.expiry import find_expiries
 from cogdex.extract import KIND_LABELS, ExtractedField
 from cogdex.inference.ollama import OllamaClient, OllamaError
@@ -79,11 +84,17 @@ from cogdex.review import (
     pending_under,
 )
 from cogdex.sync.worker import (
+    SyncPaused,
     FolderWatcher,
     current_sync_dir,
     latest_event_id,
     recent_events,
+    skip_reason,
     skipped_files,
+    sync_dir_missing,
+    sync_paused,
+    reread_all,
+    resume_sync,
     save_sync_dir,
 )
 
@@ -122,6 +133,10 @@ async def lifespan(app: FastAPI):
 
     with Database(settings.resolved_db_path, embedding_dim=settings.embedding_dim) as conn:
         sync_dir = current_sync_dir(conn, settings)
+    try:
+        scrub_if_pending(settings.resolved_db_path)
+    except sqlite3.Error:
+        logger.warning("Could not finish compacting the database; trying again next time")
 
     if settings.expiry_notifications:
         try:
@@ -201,6 +216,12 @@ def health() -> dict:
 @app.post("/ask", response_model=AskResponse, dependencies=[Depends(verify_token)])
 def ask(request: AskRequest, conn: sqlite3.Connection = Depends(get_conn)) -> AskResponse:
     agent = Agent(conn, settings)
+    log = ChatLog(conn)
+    chat_id = None
+    if request.save:
+        # Settled now: by the time the answer is ready another chat may be open.
+        chat_id = log.begin(request.question)
+        conn.commit()
     try:
         result = agent.ask(
             request.question,
@@ -208,13 +229,19 @@ def ask(request: AskRequest, conn: sqlite3.Connection = Depends(get_conn)) -> As
             temperature=request.temperature,
             history=[m.model_dump() for m in request.history],
         )
-    except OllamaError as exc:
+    except Exception as exc:
+        if chat_id is not None:
+            log.abandon(chat_id)
+            conn.commit()
+        if not isinstance(exc, OllamaError):
+            raise
         raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
 
-    if request.save:
-        ChatLog(conn).append(
-            request.question, result["answer"], result["citations"], result["sources"]
+    if chat_id is not None:
+        log.append(
+            request.question, result["answer"], result["citations"], result["sources"], chat_id
         )
+        conn.commit()
 
     sources = [SourceChunk(**s) for s in result["sources"]]
     return AskResponse(
@@ -222,6 +249,7 @@ def ask(request: AskRequest, conn: sqlite3.Connection = Depends(get_conn)) -> As
         answer=result["answer"],
         citations=result["citations"],
         sources=sources,
+        chat_id=chat_id,
     )
 
 
@@ -338,18 +366,26 @@ def ingest(
 ) -> IngestResponse:
     path = Path(request.path).expanduser()
     semantic = SemanticMemory(conn, settings)
+    skipped: list[Path] = []
     try:
-        count = semantic.ingest_path(path)
+        count = semantic.ingest_path(path, skipped)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except OllamaError as exc:
         raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+    except sqlite3.Error:
+        raise
+    except Exception as exc:
+        logger.info("Could not read an added file: %s", type(exc).__name__)
+        reason = skip_reason(path, exc)
+        raise HTTPException(
+            status_code=422, detail=f"{reason[0].upper()}{reason[1:]}."
+        ) from exc
 
     return IngestResponse(
         path=str(path),
         chunks_indexed=count,
+        skipped=[file.name for file in skipped],
         reviews=[_review_model(item) for item in pending_under(conn, path)],
     )
 
@@ -469,6 +505,40 @@ def list_documents(conn: sqlite3.Connection = Depends(get_conn)) -> DocumentsRes
     )
 
 
+def _indexed_path(conn: sqlite3.Connection, path: str) -> Path:
+    """``path``, if it is a document in Cogdex. Nothing else on this Mac is shown."""
+    if not conn.execute("SELECT 1 FROM documents WHERE path = ?", (path,)).fetchone():
+        raise HTTPException(status_code=404, detail="This document is no longer in Cogdex.")
+    return Path(path)
+
+
+# POST, so that file names stay out of the request log.
+@app.post(
+    "/documents/preview", response_model=PreviewResponse, dependencies=[Depends(verify_token)]
+)
+def preview_document(
+    request: PreviewRequest, conn: sqlite3.Connection = Depends(get_conn)
+) -> PreviewResponse:
+    path = _indexed_path(conn, request.path)
+    try:
+        found = preview.describe(path, SemanticMemory(conn, settings))
+    except preview.PreviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return PreviewResponse(kind=found.kind, pages=found.pages, text=found.text)
+
+
+@app.post("/documents/page", dependencies=[Depends(verify_token)])
+def preview_page(
+    request: PreviewPageRequest, conn: sqlite3.Connection = Depends(get_conn)
+) -> Response:
+    path = _indexed_path(conn, request.path)
+    try:
+        picture = preview.page_jpeg(path, request.page)
+    except preview.PreviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 def _model_present(wanted: str, available: list[str]) -> bool:
     return OllamaClient(settings).model_present(wanted, available)
 
@@ -507,6 +577,8 @@ def setup_status(conn: sqlite3.Connection = Depends(get_conn)) -> SetupStatus:
         models=models,
         db_path=str(settings.resolved_db_path),
         sync_dir=str(current_sync_dir(conn, settings)),
+        sync_dir_missing=sync_dir_missing(conn),
+        sync_paused=sync_paused(conn),
         embedding_dim=settings.embedding_dim,
         documents=counts["documents"],
         chunks=counts["chunks"],
@@ -530,7 +602,7 @@ def setup_prepare() -> PrepareResponse:
         try:
             install_engine(settings)
         except OllamaError as exc:
-            raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+            raise HTTPException(status_code=503, detail=friendly_engine_error(exc, downloading=True)) from exc
 
     running = ensure_engine_running(settings)
     if not running:
@@ -539,13 +611,13 @@ def setup_prepare() -> PrepareResponse:
             engine_installed=engine_installed(settings),
             engine_running=False,
             models_ready=False,
-            message="Couldn't start the private engine. Quit Cogdex and open it again.",
+            message="Cogdex couldn’t start its assistant. Quit Cogdex and open it again.",
         )
 
     try:
         pulled = ensure_models(settings)
     except OllamaError as exc:
-        raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+        raise HTTPException(status_code=503, detail=friendly_engine_error(exc, downloading=True)) from exc
 
     return PrepareResponse(
         ready=True,
@@ -562,7 +634,31 @@ def reindex(
     request: ReindexRequest,
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> ReindexResponse:
-    path = Path(request.path).expanduser() if request.path else current_sync_dir(conn, settings)
+    if not request.path:
+        before = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        resume_sync(conn)
+        conn.commit()
+        try:
+            _, chunks = reread_all(conn, settings)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=422, detail="macOS did not allow Cogdex to open your folder."
+            ) from exc
+        except SyncPaused as exc:
+            raise HTTPException(
+                status_code=409, detail="Stopped, because your documents were deleted."
+            ) from exc
+        except OllamaError as exc:
+            raise HTTPException(status_code=503, detail=friendly_engine_error(exc)) from exc
+        return ReindexResponse(
+            path=str(current_sync_dir(conn, settings)),
+            documents_cleared=before,
+            chunks_indexed=chunks,
+        )
+
+    path = Path(request.path).expanduser()
     semantic = SemanticMemory(conn, settings)
 
     # get_conn only commits on a clean return, so a failure here leaves the old
@@ -582,7 +678,11 @@ def reindex(
 
 @app.delete("/index", response_model=DeleteResponse, dependencies=[Depends(verify_token)])
 def clear_index(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteResponse:
-    return DeleteResponse(deleted=SemanticMemory(conn, settings).clear_index())
+    """Forget every document. The folder is not read again until someone asks."""
+    removed = forget_documents(conn, settings)
+    conn.commit()
+    _scrub_database()
+    return DeleteResponse(deleted=removed)
 
 
 def _csv_cell(value: str) -> str:
@@ -632,18 +732,26 @@ def erase_personal_data(conn: sqlite3.Connection = Depends(get_conn)) -> DeleteR
     """
     from cogdex.notify.launchd import uninstall_expiry_agent
 
-    removed = SemanticMemory(conn, settings).clear_index()
-    removed += conn.execute("DELETE FROM facts").rowcount
-    removed += conn.execute("DELETE FROM chat_messages").rowcount
-    removed += conn.execute("DELETE FROM chats").rowcount
-    conn.execute("DELETE FROM expiry_notices")
-    conn.execute("DELETE FROM reminders")
-    conn.execute("DELETE FROM sync_events")
-    conn.execute("DELETE FROM skipped_files")
-    conn.execute("DELETE FROM sync_jobs")
-    conn.execute("DELETE FROM settings WHERE key = ?", (PROFILE_KEY,))
+    removed = forget_everything(conn, settings)
+    conn.commit()
     uninstall_expiry_agent()
+    clear_logs(settings)
+    _scrub_database()
     return DeleteResponse(deleted=removed)
+
+
+def _scrub_database() -> None:
+    try:
+        scrub(settings.resolved_db_path)
+    except sqlite3.Error as exc:
+        logger.warning("Could not compact the database: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Cogdex deleted your information, but a copy may remain in its file. "
+                "Quit Cogdex and open it again to finish."
+            ),
+        ) from exc
 
 
 @app.put("/sync/folder", response_model=SyncFolderResponse, dependencies=[Depends(verify_token)])
@@ -661,6 +769,7 @@ def set_sync_folder(
             detail="Pick a folder for your documents, not your whole disk or home folder.",
         )
     save_sync_dir(conn, folder)
+    resume_sync(conn)
     conn.commit()
     if watcher is not None:
         watcher.watch(folder)

@@ -1,0 +1,61 @@
+"""Reading one document on its own after the first attempt found nothing."""
+
+from cogdex.agent import NOT_FOUND_REPLY, Agent, printed_in
+from cogdex.config import Settings
+from cogdex.db.connection import Database
+
+RECEIPT = "Baked rice  55,000\nService  17,850\nTOTAL  281,435"
+LEASE = "Rent is $1,850 a month."
+
+
+def _agent(tmp_path, replies: list[str], documents: dict[str, str]) -> tuple[Agent, list[str]]:
+    settings = Settings()
+    conn = Database(tmp_path / "a.db", embedding_dim=settings.embedding_dim).__enter__()
+    agent = Agent(conn, settings)
+    agent.semantic.embed = lambda texts: [[0.1] * settings.embedding_dim for _ in texts]  # type: ignore[method-assign]
+    for name, text in documents.items():
+        (tmp_path / name).write_text(text)
+        agent.semantic.ingest_file(tmp_path / name)
+    prompts: list[str] = []
+
+    def generate(prompt, **_kwargs):
+        prompts.append(prompt)
+        return replies[min(len(prompts), len(replies)) - 1]
+
+    agent.inference.generate = generate  # type: ignore[method-assign]
+    return agent, prompts
+
+
+def test_a_file_named_like_the_question_is_read_alone(tmp_path) -> None:
+    agent, prompts = _agent(
+        tmp_path, ["I do not know.", "It cost 55,000."],
+        {"Cafe_Lunch_Receipt.txt": RECEIPT, "Salado_Lease.txt": LEASE},
+    )
+    result = agent.ask("How much was the rice at the cafe lunch?")
+    assert result["answer"] == "It cost 55,000."
+    assert "17,850" in prompts[1] and "1,850 a month" not in prompts[1]
+
+
+def test_a_value_the_document_does_not_print_is_not_believed(tmp_path) -> None:
+    agent, _ = _agent(tmp_path, ["I do not know.", "The tip was 9,000."], {"Cafe_Lunch_Receipt.txt": RECEIPT})
+    assert agent.ask("What was the tip at the cafe lunch?")["answer"] == NOT_FOUND_REPLY
+
+
+def test_an_answer_found_the_first_time_is_not_asked_again(tmp_path) -> None:
+    agent, prompts = _agent(tmp_path, ["The total was 281,435."], {"Cafe_Lunch_Receipt.txt": RECEIPT})
+    agent.ask("What was the total at the cafe lunch?")
+    assert len(prompts) == 1
+
+
+def test_the_largest_row_of_a_long_list_is_not_guessed(tmp_path) -> None:
+    rows = "Day,Bill\n" + "".join(f"Day {i},{i}.50\n" for i in range(900))
+    agent, _ = _agent(tmp_path, ["The largest bill is 41.50."], {"Tips.csv": rows})
+    assert "every row of Tips.csv" in agent.ask("What was the largest bill in the tips file?")["answer"]
+
+
+def test_printed_in_reads_numbers_the_way_people_write_them() -> None:
+    assert printed_in("The deposit is 2,670 Euro.", "Die Kaution beträgt 2.670 Euro.")
+    assert printed_in("It is locked until April 16, 2013.", "until 4/16/2013")
+    assert printed_in("It costs $15.00.", "15 dólares")
+    assert not printed_in("The tip was 9,000.", "TOTAL 46,000")
+    assert not printed_in("It was sent by Peter Hill.", "From: Rick Redfield")

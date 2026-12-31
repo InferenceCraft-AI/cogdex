@@ -12,20 +12,23 @@ import calendar
 import re
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 
 _MONTHS: dict[str, int] = {}
 for _i in range(1, 13):
     _MONTHS[calendar.month_name[_i].lower()] = _i
     _MONTHS[calendar.month_abbr[_i].lower()] = _i
 
-_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+_ISO = re.compile(r"\b(\d{4})([-/.])(\d{1,2})\2(\d{1,2})\b")
+# "2028 March 31", as an I-94 prints it.
+_YEAR_MONTH_DAY = re.compile(r"\b(\d{4})\s+([A-Za-z]{3,9})\s+(\d{1,2})\b(?!\s*,?\s*\d{4})")
 _NUMERIC = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\b")
 _DAY_MONTH = re.compile(r"\b(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s/-]+(\d{4})\b")
 _MONTH_DAY = re.compile(r"\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b")
 
 # A US state and ZIP ("Austin, TX 78704"), dollar amounts, and US forms.
 _US_DOCUMENT = re.compile(
-    r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b|\$\s?\d|\bUnited States\b|\bU\.S\.A?\.?|\bUSA\b|"
+    r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b|\$\s?\d|\bUnited States\b|\bUNITED STATES\b|\bU\.S\.A?\.?|\bUSA\b|"
     r"\bForm 1040\b|\bSocial Security\b"
 )
 # Issued by the US government, whose forms write MM/DD/YYYY. This outranks a country
@@ -35,9 +38,31 @@ _US_GOVERNMENT = re.compile(
     r"\bInternal Revenue Service\b|\bForm (?:I-\d{2,3}|W-?2|1099)\b|\bI-797[A-Z]?\b",
     re.IGNORECASE,
 )
-_DAY_FIRST_DOCUMENT = re.compile(
-    r"\bIndia\b|\bIND\b|\u20b9|\bRs\.?\s?\d|\bUnited Kingdom\b|\bAustralia\b"
+# Issued in India, which writes DD/MM/YYYY. This outranks an address on the page: a
+# passport renewed at a consulate prints "Houston, TX 77002, USA".
+_INDIAN_GOVERNMENT = re.compile(
+    r"\bRepublic of India\b|\bGovernment of India\b|\bGovt\.? of India\b|\bAadhaar\b|"
+    r"\bUnique Identification Authority\b|\bPermanent Account Number\b|"
+    r"\bElection Commission of India\b",
+    re.IGNORECASE,
 )
+_INDIAN_STATE = (
+    r"Andhra Pradesh|Arunachal Pradesh|Assam|Bihar|Chhattisgarh|Goa|Gujarat|Haryana|"
+    r"Himachal Pradesh|Jharkhand|Karnataka|Kerala|Madhya Pradesh|Maharashtra|Manipur|"
+    r"Meghalaya|Mizoram|Nagaland|New Delhi|Odisha|Puducherry|Punjab|Rajasthan|Sikkim|"
+    r"Tamil Nadu|Telangana|Tripura|Uttar Pradesh|Uttarakhand|West Bengal"
+)
+# The dots in 03.12.2029 are themselves the European way of writing a date.
+_DAY_FIRST_DOCUMENT = re.compile(
+    r"\bIndia\b|\bINDIA\b|\bIND\b|\u20b9|\bRs\.?\s?\d|\bGSTIN\b|"
+    r"\bNationality\W+(?i:Indian)\b|"
+    rf"\b(?i:{_INDIAN_STATE})\b|"
+    r"\bUnited Kingdom\b|\bUNITED KINGDOM\b|\bAustralia\b|\bAUSTRALIA\b|"
+    r"\bMEXICANOS\b|\bDEUTSCHLAND\b|\bFRAN[CÇ]AISE\b|\bBRASIL\b|\bVI[EỆ]T NAM\b|\bNIGERIA\b|\bESPA[NÑ]A\b|"
+    r"[\u00a3\u20ac]|\b\d{1,2}\.\d{1,2}\.\d{4}\b"
+)
+# The US and its territories. Nearly everywhere else writes the day first.
+_MONTH_FIRST_REGIONS = {"US", "PR", "GU", "VI", "AS", "MP"}
 
 MIN_YEAR = 1900
 MAX_YEAR = 2100
@@ -54,6 +79,21 @@ class ResolvedDate:
     alternate: date | None = None
 
 
+@lru_cache(maxsize=1)
+def _region() -> str | None:
+    """The region set on this Mac, such as "US" or "IN"."""
+    try:
+        from Foundation import NSLocale
+    except ImportError:  # not a Mac
+        return None
+    return NSLocale.currentLocale().countryCode()
+
+
+def _usual_order() -> str:
+    """How dates are written where this Mac is, for a page that gives no clue."""
+    return "mdy" if _region() in _MONTH_FIRST_REGIONS else "dmy"
+
+
 def _build(year: int, month: int, day: int) -> date | None:
     if not MIN_YEAR <= year <= MAX_YEAR:
         return None
@@ -67,7 +107,13 @@ def _scan(text: str) -> list[tuple[int, int, ResolvedDate]]:
     found: list[tuple[int, int, ResolvedDate]] = []
 
     for m in _ISO.finditer(text):
-        parsed = _build(int(m[1]), int(m[2]), int(m[3]))
+        parsed = _build(int(m[1]), int(m[3]), int(m[4]))
+        if parsed:
+            found.append((m.start(), m.end(), ResolvedDate(m[0], parsed)))
+
+    for m in _YEAR_MONTH_DAY.finditer(text):
+        month = _MONTHS.get(m[2].lower())
+        parsed = _build(int(m[1]), month, int(m[3])) if month else None
         if parsed:
             found.append((m.start(), m.end(), ResolvedDate(m[0], parsed)))
 
@@ -129,6 +175,8 @@ def _infer_order(text: str) -> str | None:
     # policy reading "08/01/2027" means 1 August, an Indian form means 8 January.
     if _US_GOVERNMENT.search(text):
         return "mdy"
+    if _INDIAN_GOVERNMENT.search(text):
+        return "dmy"
     us = len(_US_DOCUMENT.findall(text))
     day_first_country = len(_DAY_FIRST_DOCUMENT.findall(text))
     if us > day_first_country:
@@ -177,9 +225,17 @@ def _settle(resolved: ResolvedDate, order: str | None) -> ResolvedDate:
     return ResolvedDate(resolved.literal, primary)
 
 
-def dates_in(text: str) -> list[date]:
-    """Every date literal in ``text``, read in the order its document writes dates."""
-    order = _infer_order(text)
+def date_order(text: str) -> str:
+    """The order a whole document writes dates in, or this Mac's if it gives no clue."""
+    return _infer_order(text) or _usual_order()
+
+
+def dates_in(text: str, document: str | None = None) -> list[date]:
+    """Every date literal in ``text``, read in the order its document writes dates.
+
+    ``document`` is the whole page when ``text`` is only a piece of it.
+    """
+    order = date_order(document if document is not None else text)
     return [_settle(resolved, order).primary for _, _, resolved in _scan(text)]
 
 
@@ -215,16 +271,29 @@ def _label_before(text: str, start: int) -> str:
     return label[-_LABEL_CHARS:].lstrip()
 
 
-def reference_block(text: str, today: date) -> str:
+def order_unclear(text: str) -> bool:
+    """True if ``text`` has a date with two readings and nothing to choose by."""
+    return _infer_order(text) is None and any(r.alternate for _, _, r in _scan(text))
+
+
+def reference_block(text: str, today: date, document: str | None = None) -> str:
     """Render a DATE REFERENCE block for every date literal found in ``text``.
+
+    ``document`` is the whole page when ``text`` is only a piece of it.
 
     Returns an empty string when the text holds no parseable dates.
     """
-    order = _infer_order(text)
+    order = _infer_order(text) or (_infer_order(document) if document else None)
+    other = "month-first"
+    if order is None and _usual_order() == "mdy":
+        other = "day-first"
     seen: dict[str, tuple[ResolvedDate, str]] = {}
     for start, _, resolved in _scan(text):
         if resolved.literal not in seen:
-            seen[resolved.literal] = (_settle(resolved, order), _label_before(text, start))
+            settled = _settle(resolved, order)
+            if settled.alternate and other == "day-first":
+                settled = ResolvedDate(settled.literal, settled.alternate, settled.primary)
+            seen[resolved.literal] = (settled, _label_before(text, start))
         if len(seen) >= MAX_DATES:
             break
 
@@ -242,7 +311,7 @@ def reference_block(text: str, today: date) -> str:
         )
         if resolved.alternate:
             line += (
-                f"; if that document writes dates month-first it is instead "
+                f"; if that document writes dates {other} it is instead "
                 f"{resolved.alternate:%d %B %Y} "
                 f"({describe(resolved.alternate, today)})"
             )

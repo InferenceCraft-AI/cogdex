@@ -178,7 +178,7 @@ MRZ = (
 
 def _confirmed_passport(conn, settings, name: str, who: str) -> None:
     passport = settings.sync_dir / name
-    passport.write_text(MRZ)
+    passport.write_text(f"{MRZ}\nScanned for {name}")
     SemanticMemory(conn, settings).ingest_file(passport)
     review = next(r for r in list_reviews(conn) if r.path == str(passport))
     confirm(conn, review.id, who, [ExtractedField("passport number", "N1234567")])
@@ -359,24 +359,26 @@ def test_files_that_cannot_be_read_are_reported_once(settings, embedded, no_sett
     folder = settings.sync_dir
     _locked_pdf(folder / "Tax.pdf")
     (folder / "Broken.pdf").write_bytes(b"not a pdf")
-    (folder / "Budget.xlsx").write_bytes(b"PK")
+    (folder / "Budget.numbers").write_bytes(b"PK")
+    (folder / "Accounts.xlsx").write_bytes(b"PK")
     (folder / "Empty.txt").write_text("")
-    (folder / "~$Budget.xlsx").write_bytes(b"PK")
+    (folder / "~$Budget.numbers").write_bytes(b"PK")
     (folder / "song.mp3").write_bytes(b"ID3")
     with _db(settings) as conn:
         reconcile(conn, settings, folder)
         assert _skips(conn) == {
             "Tax.pdf": "it needs a password",
             "Broken.pdf": "it may be damaged",
-            "Budget.xlsx": "Cogdex can't open .xlsx files yet",
+            "Budget.numbers": "Cogdex can't open .numbers files yet",
+            "Accounts.xlsx": "it may be damaged",
             "Empty.txt": "no readable text was found",
         }
         events = recent_events(conn, after=0)
-        assert {e["kind"] for e in events} == {"skipped"} and len(events) == 4
+        assert {e["kind"] for e in events} == {"skipped"} and len(events) == 5
         assert all(e["reason"] for e in events)
         # The next launch scans again; the same files are not news twice.
         reconcile(conn, settings, folder)
-        assert len(recent_events(conn, after=0)) == 4
+        assert len(recent_events(conn, after=0)) == 5
 
 
 def test_a_skipped_file_leaves_the_list_when_fixed_or_deleted(
@@ -412,3 +414,251 @@ def test_a_file_still_being_copied_is_not_reported(settings, embedded, monkeypat
         assert _skips(conn) == {}
         assert [e["kind"] for e in recent_events(conn, after=0)] == ["added"]
     writer.join()
+
+
+def _details(conn) -> dict[str, str]:
+    """Where each saved detail came from, by its label."""
+    return {
+        r["predicate"]: Path(r["source_msg_id"].removeprefix("doc:")).name
+        for r in conn.execute("SELECT predicate, source_msg_id FROM facts")
+    }
+
+
+@pytest.fixture
+def passport(settings, embedded) -> Path:
+    """One indexed passport with a confirmed detail."""
+    with _db(settings) as conn:
+        _confirmed_passport(conn, settings, "Kevin_Passport.txt", "Kevin")
+    return settings.sync_dir / "Kevin_Passport.txt"
+
+
+def test_renaming_a_file_keeps_its_saved_details(settings, passport) -> None:
+    renamed = passport.with_name("Kevin passport 2031.txt")
+    passport.rename(renamed)
+    with _db(settings) as conn:
+        enqueue(conn, passport)  # the old name is often reported first
+        enqueue(conn, renamed)
+        process_pending_jobs(conn, settings)
+        process_pending_jobs(conn, settings)
+        assert _details(conn) == {"passport number": renamed.name}
+        assert list_reviews(conn) == [], "a rename must not ask to check the details again"
+    assert _indexed(settings) == {renamed.name}
+
+
+def test_a_rename_made_while_cogdex_was_closed_keeps_details(settings, passport) -> None:
+    (settings.sync_dir / "Family").mkdir()
+    moved = settings.sync_dir / "Family" / passport.name
+    passport.rename(moved)
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+        sources = {r[0] for r in conn.execute("SELECT source_msg_id FROM facts")}
+    assert sources == {f"doc:{moved}"}
+
+
+def test_moving_many_files_keeps_every_detail(settings, embedded) -> None:
+    """More old names than one batch holds, all queued ahead of the new ones."""
+    names = [f"P{n}.txt" for n in range(12)]
+    with _db(settings) as conn:
+        for n, name in enumerate(names):
+            _confirmed_passport(conn, settings, name, f"Person {n}")
+        new = settings.sync_dir / "Moved"
+        new.mkdir()
+        for name in names:
+            enqueue(conn, settings.sync_dir / name)
+        for name in names:
+            (settings.sync_dir / name).rename(new / name)
+            enqueue(conn, new / name)
+        while process_pending_jobs(conn, settings):
+            pass
+        assert conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 12
+    assert _indexed(settings) == set(names)
+
+
+def test_a_missing_folder_does_not_empty_the_library(settings, passport) -> None:
+    from cogdex.sync.worker import sync_dir_missing
+
+    away = settings.sync_dir.with_name("unplugged")
+    settings.sync_dir.rename(away)
+    with _db(settings) as conn:
+        for path in (passport, settings.sync_dir):
+            enqueue(conn, path)
+        process_pending_jobs(conn, settings)
+        assert sync_dir_missing(conn)
+        # Opening the app again recreates its default folder, empty.
+        settings.ensure_dirs()
+        reconcile(conn, settings, settings.sync_dir)
+        assert sync_dir_missing(conn)
+        assert _details(conn) == {"passport number": passport.name}
+        assert conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 1
+
+        settings.sync_dir.rmdir()
+        away.rename(settings.sync_dir)
+        reconcile(conn, settings, settings.sync_dir)
+        assert not sync_dir_missing(conn)
+
+
+def test_choosing_the_moved_folder_brings_details_along(settings, passport, tmp_path) -> None:
+    moved = tmp_path / "Records"
+    settings.sync_dir.rename(moved)
+    with _db(settings) as conn:
+        save_sync_dir(conn, moved)
+        reconcile(conn, settings, moved)
+        paths = [r[0] for r in conn.execute("SELECT path FROM documents")]
+        sources = {r[0] for r in conn.execute("SELECT source_msg_id FROM facts")}
+    assert paths == [str(moved / passport.name)]
+    assert sources == {f"doc:{moved / passport.name}"}
+
+
+def test_an_unreadable_subfolder_keeps_its_documents(settings, embedded) -> None:
+    private = settings.sync_dir / "Private"
+    private.mkdir()
+    (private / "will.txt").write_text("last will")
+    (settings.sync_dir / "note.txt").write_text("note")
+    with _db(settings) as conn:
+        reconcile(conn, settings, settings.sync_dir)
+        private.chmod(0)
+        try:
+            reconcile(conn, settings, settings.sync_dir)
+        finally:
+            private.chmod(0o755)
+    assert _indexed(settings) == {"will.txt", "note.txt"}
+
+
+def test_a_file_offloaded_to_icloud_is_not_deleted(settings, passport) -> None:
+    (settings.sync_dir / "note.txt").write_text("note")
+    passport.rename(passport.with_name(f".{passport.name}.icloud"))
+    with _db(settings) as conn:
+        enqueue(conn, passport)
+        process_pending_jobs(conn, settings)
+        reconcile(conn, settings, settings.sync_dir)
+        assert _details(conn) == {"passport number": passport.name}
+
+
+def test_an_edit_made_while_a_file_is_being_read_is_not_lost(settings, monkeypatch) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("blood type A")
+    edited = []
+
+    def embed(_self, texts):
+        if not edited:
+            edited.append(True)
+            note.write_text("blood type O")
+            with _db(settings) as other:
+                enqueue(other, note)
+        return [[0.1] * DIM for _ in texts]
+
+    monkeypatch.setattr(SemanticMemory, "embed", embed)
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        while process_pending_jobs(conn, settings):
+            pass
+        assert conn.execute("SELECT content FROM chunks").fetchone()[0] == "blood type O"
+
+
+def test_the_watcher_picks_up_again_when_the_folder_returns(settings, embedded) -> None:
+    (settings.sync_dir / "before.txt").write_text("before")
+    away = settings.sync_dir.with_name("unplugged")
+    watcher = FolderWatcher(settings, poll_interval=0.2)
+    watcher.start(settings.sync_dir)
+    try:
+        assert _wait_for(lambda: _indexed(settings) == {"before.txt"})
+        settings.sync_dir.rename(away)
+        time.sleep(1.5)
+        assert _indexed(settings) == {"before.txt"}
+        away.rename(settings.sync_dir)
+        time.sleep(1.0)
+        (settings.sync_dir / "after.txt").write_text("after")
+        assert _wait_for(lambda: _indexed(settings) == {"before.txt", "after.txt"})
+    finally:
+        watcher.stop()
+
+
+@pytest.fixture
+def picky_engine(monkeypatch) -> dict:
+    """An engine that fails on some text, or on everything while it is down."""
+    engine = {"down": False, "calls": [], "hiccups": 0}
+
+    def embed(_self, texts):
+        engine["calls"].append(len(texts))
+        if engine["down"]:
+            raise OllamaError("Cannot reach Ollama")
+        if any("poison" in text for text in texts):
+            raise OllamaError("Ollama error (500): unsupported value: NaN")
+        if engine["hiccups"]:
+            engine["hiccups"] -= 1
+            raise OllamaError("Ollama request failed: disconnected")
+        return [[0.1] * DIM for _ in texts]
+
+    monkeypatch.setattr(SemanticMemory, "embed", embed)
+    return engine
+
+
+@pytest.mark.parametrize("whole_folder", [True, False])
+def test_one_file_the_engine_rejects_does_not_hold_up_the_rest(
+    settings, picky_engine, no_settling, whole_folder: bool
+) -> None:
+    gone = settings.sync_dir / "Deleted.txt"
+    gone.write_text("old card")
+    with _db(settings) as conn:
+        SemanticMemory(conn, settings).ingest_file(gone)
+        gone.unlink()
+        for name, text in (("A_bad.txt", "poison"), ("B_good.txt", "fine")):
+            (settings.sync_dir / name).write_text(text)
+        names = [""] if whole_folder else ["A_bad.txt", "Deleted.txt", "B_good.txt"]
+        for name in names:
+            enqueue(conn, settings.sync_dir / name)
+        while process_pending_jobs(conn, settings):
+            pass
+        assert _skips(conn) == {"A_bad.txt": "the assistant can't process its text"}
+        assert not conn.execute(
+            "SELECT 1 FROM sync_jobs WHERE status IN ('pending', 'processing')"
+        ).fetchone()
+    assert _indexed(settings) == {"B_good.txt"}, "the next file is read and the deletion happens"
+
+
+def test_a_rejected_edit_keeps_the_earlier_reading(settings, picky_engine, no_settling) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("blood type A")
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+        note.write_text("poison")
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+        assert conn.execute("SELECT content FROM chunks").fetchone()[0] == "blood type A"
+
+
+def test_an_engine_that_is_down_never_blames_the_file(settings, picky_engine) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("fine")
+    picky_engine["down"] = True
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        for _ in range(6):
+            with pytest.raises(OllamaError):
+                process_pending_jobs(conn, settings)
+        assert _skips(conn) == {}
+        picky_engine["down"] = False
+        process_pending_jobs(conn, settings)
+    assert _indexed(settings) == {"note.txt"}
+
+
+def test_a_brief_engine_hiccup_is_retried(settings, picky_engine) -> None:
+    note = settings.sync_dir / "note.txt"
+    note.write_text("fine")
+    picky_engine["hiccups"] = 1
+    with _db(settings) as conn:
+        enqueue(conn, note)
+        process_pending_jobs(conn, settings)
+        assert _skips(conn) == {}
+    assert _indexed(settings) == {"note.txt"}
+
+
+def test_a_long_document_is_sent_in_parts(settings, picky_engine) -> None:
+    book = settings.sync_dir / "book.txt"
+    book.write_text("\n\n".join(f"Clause {n}. " + "The tenant agrees. " * 40 for n in range(120)))
+    with _db(settings) as conn:
+        SemanticMemory(conn, settings).ingest_file(book)
+        chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    assert sum(picky_engine["calls"]) == chunks > 50
+    assert max(picky_engine["calls"]) <= 16

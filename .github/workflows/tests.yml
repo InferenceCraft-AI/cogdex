@@ -1,8 +1,17 @@
 name: tests
 
+# A pull request's own run covers its pushes. Running on every branch push as well
+# asked for two Macs each time, and GitHub is often short of them.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer push replaces a run still waiting for the older one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

@@ -1,6 +1,11 @@
+import pytest
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from cogdex.agent import (
+    _memory_fact_answer,
+    _without_opener,
+    about_the_same_person,
+    meaning_reply,
     MEMORY_CITATION,
     NOT_FOUND_REPLY,
     Agent,
@@ -678,7 +683,8 @@ LEO_VISA_PAGE = {
 
 
 def test_dl_is_spelled_out() -> None:
-    assert expand_abbreviations("what is Leo's DL ?") == "what is Leo's driver's licence ?"
+    assert expand_abbreviations("what is Leo's DL ?") == "what is Leo's driver's licence number ?"
+    assert expand_abbreviations("when does Leo's DL expire?") == "when does Leo's driver's licence expire?"
     assert expand_abbreviations("give D.L. number") == "give driver's licence number"
     assert expand_abbreviations("download the handle") == "download the handle"
 
@@ -717,7 +723,7 @@ def test_cite_finds_short_values() -> None:
 
 def test_ask_my_passport_asks_whose_when_several_exist(tmp_path, monkeypatch) -> None:
     maya = {
-        "content": "PASSPORT\nFull name: MAYA ELENA RIVERA\nGiven names: MAYA\nPassport number: A47291836\n",
+        "content": "PASSPORT\nFull name: MAYA ELENA RIVERA\nGiven names: MAYA\nPassport number: A47291836\nDate of expiry: 2027-03-14\n",
         "source_path": "/x/Maya_Passport.pdf",
     }
     ava = {
@@ -939,6 +945,9 @@ def test_a_word_from_the_question_is_not_a_saved_memory() -> None:
     answer = "Ingrid's green card is valid until 11 April 2033."
     assert not from_memory(answer, facts, chunks, "How long is Ingrid's green card valid?")
     assert from_memory("It is green.", facts, chunks, "What is Marcus's favorite color?")
+    named = [{"subject": "Leo Rivera", "predicate": "full name", "object": "Leo Sam Rivera"}]
+    assert not from_memory("Leo Sam Rivera's refund is $1,250.", named, chunks, "What is Leo's refund?")
+    assert from_memory("It is Leo Sam Rivera.", named, chunks, "What is Leo's full name?")
 
 
 def test_the_users_becomes_the_person_asked_about() -> None:
@@ -948,3 +957,197 @@ def test_the_users_becomes_the_person_asked_about() -> None:
     assert _name_the_owner(answer, "How long is Ingrid's card valid?").startswith("Ingrid's card")
     assert _name_the_owner(answer, "When does my card expire?").startswith("Your card")
     assert _name_the_owner(answer, "When does the card expire?") == answer
+
+
+def test_an_answer_does_not_open_by_talking_about_documents() -> None:
+    from cogdex.agent import _without_opener
+
+    assert _without_opener("Based on the provided documents, your refund was $5.") == (
+        "Your refund was $5."
+    )
+    assert _without_opener("Your refund was $5.") == "Your refund was $5."
+
+
+def _fact(subject: str, predicate: str, value: str) -> dict:
+    return {"subject": subject, "predicate": predicate, "object": value}
+
+
+def test_an_old_saved_detail_still_reaches_the_model() -> None:
+    from cogdex.agent import MAX_PROMPT_FACTS, facts_for
+
+    newer = [_fact(f"Person {n}", "library card", f"77{n}") for n in range(60)]
+    facts = [*newer, _fact("Leo", "allergy", "peanuts"), _fact("Home", "wifi password", "maple")]
+    assert facts_for("What is Leo allergic to?", facts)[0]["object"] == "peanuts"
+    assert facts_for("What's our wifi password?", facts)[0]["object"] == "maple"
+    assert len(facts_for("Hello?", facts)) == MAX_PROMPT_FACTS
+    assert facts_for("Hello?", facts)[0] == newer[0], "newest first when nothing matches"
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "wrong"),
+    [
+        ("What is Leo's shoe size?", "Leo's shoe size is 10.5.", True),
+        ("What is Leo's shoe size?", "Sam's shoe size is 10.5.", True),
+        ("What is Sam's shoe size?", "Sam's shoe size is 10.5.", False),
+        ("What is my shoe size?", "Your shoe size is 10.5.", False),
+        ("What is our car insurance policy number?", "It is HA-5521.", False),
+        ("What is Maya's home policy number?", "It is LM-778.", False),
+        ("What is Leo's policy number?", "It is LM-778.", True),
+        ("What is Sam's wife's blood type?", "It is A+.", False),
+    ],
+)
+def test_one_persons_detail_is_not_given_as_anothers(
+    question: str, answer: str, wrong: bool
+) -> None:
+    from cogdex.agent import someone_elses_fact
+
+    facts = [
+        _fact("Leo", "allergy", "peanuts"),
+        _fact("Sam Rivera", "shoe size", "10.5"),
+        _fact("Sam Rivera", "car insurance policy number", "HA-5521"),
+        _fact("Car", "tire size", "225/45R17"),
+        _fact("Sam Rivera and Maya Rivera", "home insurance policy number", "LM-778"),
+        _fact("Maya Rivera", "blood type", "A+"),
+    ]
+    assert someone_elses_fact(question, answer, facts, []) is wrong
+    # A document that holds the value is judged by the document checks instead.
+    assert not someone_elses_fact(question, answer, facts, [{"content": answer}])
+
+
+def test_an_invented_visa_type_is_never_shown(tmp_path, monkeypatch) -> None:
+    notice = {
+        "content": "NOTICE OF ACTION I-797A\nBeneficiary MENON, DEV\nClass: H1B\n"
+        "Valid from 10/01/2025 to 09/30/2028\n",
+        "source_path": "/x/Dev_I797.pdf",
+    }
+    visitor = {
+        "content": "B1/B2 VISA\nFull name: Priya Nair\nExpires: 2027-09-11\n",
+        "source_path": "/x/Tourist_Visa_Priya.txt",
+    }
+    agent = _agent(tmp_path, [notice, visitor])
+    agent.semantic.document_texts = lambda: {  # type: ignore[method-assign]
+        d["source_path"]: d["content"] for d in (notice, visitor)
+    }
+    monkeypatch.setattr(
+        agent.inference,
+        "generate",
+        lambda *_a, **_k: "Dev is a visitor with a B1/B2 visa, valid until 30 September 2028.",
+    )
+    result = agent.ask("Tell me about Dev's notice")
+    assert "B1" not in result["answer"]
+    assert result["citations"] == []
+
+
+def test_a_letter_may_say_things_no_document_prints(tmp_path, monkeypatch) -> None:
+    lease = {"content": "RESIDENTIAL LEASE\nLandlord Elena Vasquez\n", "source_path": "/x/Lease.txt"}
+    agent = _agent(tmp_path, [lease])
+    letter = "Dear Elena,\n\nPlease could Marcus visit on 14 March 2031?"
+    monkeypatch.setattr(agent.inference, "generate", lambda *_a, **_k: letter)
+    assert "Marcus" in agent.ask("Draft an email to my landlord")["answer"]
+
+
+def test_the_cabins_wifi_is_not_given_for_another_house(tmp_path, monkeypatch) -> None:
+    note = {
+        "content": "wifi at the cabin: PineLodge5G\npassword maple-otter-88\nCall Greg about the boiler",
+        "source_path": "/x/Note.png",
+    }
+    agent = _agent(tmp_path, [note])
+    agent.semantic.document_texts = lambda: {  # type: ignore[method-assign]
+        note["source_path"]: note["content"]
+    }
+    monkeypatch.setattr(
+        agent.inference, "generate", lambda *_a, **_k: "The wifi password is maple-otter-88."
+    )
+    for place in ("at Greg's house", "at home"):
+        assert "maple" not in agent.ask(f"What is the wifi password {place}?")["answer"]
+    assert "maple" in agent.ask("What is the wifi password at the cabin?")["answer"]
+
+
+def test_what_dl_means_is_not_about_anyones_licence() -> None:
+    assert meaning_reply("do you know what is dl ?") == "DL is short for driver's license."
+    assert meaning_reply("what does EIN mean?").startswith("EIN is short for employer")
+    assert meaning_reply("what's Leo's DL?") is None
+    assert meaning_reply("what is the VIN?") is None
+
+
+def test_a_follow_up_stays_with_the_same_person() -> None:
+    known = {"leo", "maya"}
+    chat = [
+        {"role": "user", "content": "When does Leo's passport expire?"},
+        {"role": "assistant", "content": "Leo's passport expires on 28 May 2027."},
+        {"role": "user", "content": "do you know what is dl ?"},
+    ]
+    assert about_the_same_person("whats the driver's licence number ?", chat, known) == (
+        "whats Leo's driver's licence number ?"
+    )
+    for own in ("What's my passport number?", "Maya's passport number?", "list all passports", "How much is the rent?"):
+        assert about_the_same_person(own, chat, known) == own
+
+
+def test_restating_the_question_is_not_the_answer() -> None:
+    assert _without_opener("The user is asking for Leo's licence. It is 41827365.") == "It is 41827365."
+
+
+def test_a_licence_number_is_read_without_the_model(tmp_path, monkeypatch) -> None:
+    agent = _agent(tmp_path, [LEO_LICENCE])
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: {LEO_LICENCE["source_path"]: LEO_LICENCE["content"]})
+    monkeypatch.setattr(agent.semantic, "chunks_for", lambda *a, **k: [LEO_LICENCE])
+    monkeypatch.setattr(agent.inference, "generate", lambda *a, **k: pytest.fail("the model was asked"))
+    for asked in ("whats Leo\u2019s dl ?", "What is Leo's driver's license number?"):
+        result = agent.ask(asked)
+        assert "41827365" in result["answer"]
+        assert result["citations"] == ["LeoJames_Rivera_DriversLicence.pdf"]
+
+
+def test_whose_is_asked_when_several_people_have_one(tmp_path, monkeypatch) -> None:
+    pages = {
+        LEO_LICENCE["source_path"]: LEO_LICENCE["content"],
+        "/x/Maya_Drivers_Licence.txt": "DRIVER LICENSE\nFull name: Maya Rivera\nDL number: 55291803",
+        "/x/Lab_Results.txt": "Riverside Lab\nGlucose 92 mg/dL",
+    }
+    agent = _agent(tmp_path, [LEO_LICENCE])
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: pages)
+    monkeypatch.setattr(agent.semantic, "chunks_for", lambda *a, **k: [LEO_LICENCE])
+    monkeypatch.setattr(agent.inference, "generate", lambda *a, **k: pytest.fail("the model was asked"))
+    asked = agent.ask("whats the dl number ?")["answer"]
+    assert asked == "Whose driver's licence \u2014 Leo or Maya?"
+    chat = [{"role": "user", "content": "whats the dl number ?"}, {"role": "assistant", "content": asked}]
+    assert "41827365" in agent.ask("Leo", history=chat)["answer"]
+    earlier = [{"role": "user", "content": "whats Leo's address?"}, {"role": "assistant", "content": "..."}]
+    assert "41827365" in agent.ask("whats the dl number ?", history=earlier)["answer"]
+
+
+def test_a_visa_number_does_not_answer_for_its_control_number() -> None:
+    facts = [{"subject": "Leo James Rivera", "predicate": "visa number", "object": "K4410982"}]
+    assert _memory_fact_answer("What is Leo's visa number?", facts)
+    assert _memory_fact_answer("What is Leo's visa control number?", facts) is None
+
+
+HEALTH_CARD = {
+    "content": "AETNA\nHealth insurance member card\nID W1234 56789\nGRP: 868111-010-00002\n01 LEO RIVERA",
+    "source_path": "/x/Aetna_Insurance.pdf",
+}
+
+
+@pytest.mark.parametrize("saved", ["W1234 56789", "W123456789"])
+def test_a_saved_detail_links_to_the_document_that_prints_it(tmp_path, monkeypatch, saved) -> None:
+    agent = _agent(tmp_path, [HEALTH_CARD])
+    path = HEALTH_CARD["source_path"]
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: {path: HEALTH_CARD["content"]})
+    monkeypatch.setattr(agent.semantic, "documents_matching", lambda _match: {path: HEALTH_CARD["content"]})
+    monkeypatch.setattr(agent.semantic, "chunks_for", lambda *a, **k: [HEALTH_CARD])
+    monkeypatch.setattr(agent.inference, "generate", lambda *a, **k: f"The member ID is {saved}.")
+    agent.episodic.remember(Fact("Leo Rivera", "health insurance member id", saved, source_msg_id=f"doc:{path}"))
+    result = agent.ask("whats Leo's Health insurance member ID ?")
+    assert saved in result["answer"]
+    assert result["citations"] == ["Aetna_Insurance.pdf"]
+    # A page that says something else is not offered as the source.
+    assert agent._where_saved("Leo's member id", f"It is {saved}.", {path: "ID W9999 00000"}) == (["Saved memory"], [])
+
+
+def test_a_typed_in_detail_is_still_from_saved_details(tmp_path, monkeypatch) -> None:
+    agent = _agent(tmp_path, [HEALTH_CARD])
+    monkeypatch.setattr(agent.semantic, "document_texts", lambda: {HEALTH_CARD["source_path"]: HEALTH_CARD["content"]})
+    agent.episodic.remember(Fact("Leo Rivera", "locker number", "4471"))
+    result = agent.ask("whats Leo's locker number?")
+    assert "4471" in result["answer"] and result["citations"] == ["Saved memory"]

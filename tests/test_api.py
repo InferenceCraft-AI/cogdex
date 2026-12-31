@@ -15,6 +15,7 @@ def client(tmp_path, monkeypatch):
     settings.db_path = tmp_path / "api.db"
     settings.sync_dir = tmp_path / "sync"
     settings.models_dir = tmp_path / "models"
+    settings.log_dir = tmp_path / "logs"
     settings.api_token = "test-token"
     settings.expiry_notifications = False
     # Tests drive the watcher directly; a live one would race them on the sync folder.
@@ -156,7 +157,10 @@ def test_failed_ask_is_not_saved(client, monkeypatch) -> None:
     monkeypatch.setattr(api_module.Agent, "ask", boom)
     monkeypatch.setattr(api_module, "engine_installed", lambda *_a, **_k: True)
     client.post("/ask", json={"question": "insurance id", "save": True}, headers=AUTH)
-    assert client.get("/chat", headers=AUTH).json()["messages"] == []
+    chat = client.get("/chat", headers=AUTH).json()
+    assert chat["messages"] == []
+    # Still blank, so "New chat" does not leave an empty one behind.
+    assert client.post("/chats", headers=AUTH).json()["chat_id"] == chat["chat_id"]
 
 
 def test_clear_chat(client, monkeypatch) -> None:
@@ -241,6 +245,7 @@ def test_export_memory_writes_a_csv(client, tmp_path) -> None:
 
 def test_erase_removes_personal_data(client, monkeypatch) -> None:
     monkeypatch.setattr("cogdex.notify.launchd.uninstall_expiry_agent", lambda: None)
+    assert client.get("/setup/status", headers=AUTH).json()["sync_paused"] is False
     client.post(
         "/facts",
         json={"subject": "Maya", "predicate": "city", "object": "Austin"},
@@ -251,6 +256,11 @@ def test_erase_removes_personal_data(client, monkeypatch) -> None:
     assert erased.status_code == 200
     assert client.get("/facts", headers=AUTH).json()["facts"] == []
     assert client.get("/profile", headers=AUTH).json()["photo"] is None
+    # The folder is left alone until someone asks for it again.
+    status = client.get("/setup/status", headers=AUTH).json()
+    assert status["sync_paused"] is True
+    client.put("/sync/folder", json={"path": status["sync_dir"]}, headers=AUTH)
+    assert client.get("/setup/status", headers=AUTH).json()["sync_paused"] is False
 
 
 def test_alerts_passport_note_uses_the_six_month_rule(client, tmp_path) -> None:
@@ -600,3 +610,61 @@ def test_skipped_files_are_listed_with_the_reason(client) -> None:
     files = client.get("/sync/skipped", headers=AUTH).json()["files"]
     assert [(f["name"], f["reason"]) for f in files] == [("Tax.pdf", "it needs a password")]
     assert client.get("/sync/events", headers=AUTH).json()["skipped"] == 1
+
+
+def test_adding_damaged_files_says_so_and_keeps_the_good_ones(client, tmp_path) -> None:
+    folder = tmp_path / "scans"
+    folder.mkdir()
+    (folder / "a_broken.jpg").write_bytes(b"not a photo")
+    (folder / "b_broken.pdf").write_bytes(b"not a pdf")
+    (folder / "c_note.txt").write_text("vaccination record")
+
+    alone = client.post("/ingest", json={"path": str(folder / "a_broken.jpg")}, headers=AUTH)
+    assert alone.status_code == 422
+    assert "damaged" in alone.json()["detail"]
+
+    added = client.post("/ingest", json={"path": str(folder)}, headers=AUTH)
+    assert added.json()["skipped"] == ["a_broken.jpg", "b_broken.pdf"]
+    documents = client.get("/documents", headers=AUTH).json()["documents"]
+    assert [d["name"] for d in documents] == ["c_note.txt"]
+
+
+def test_a_reply_is_saved_in_the_chat_it_was_asked_in(client, monkeypatch) -> None:
+    """Someone opens a new chat, or deletes this one, while the answer is written."""
+    meanwhile = {"do": lambda: None}
+
+    def slow(self, question, **kwargs):
+        meanwhile["do"]()
+        return _answer_with_citation(self, question, **kwargs)
+
+    monkeypatch.setattr(api_module.Agent, "ask", slow)
+    meanwhile["do"] = lambda: client.post("/chats", headers=AUTH)
+    body = {"question": "insurance id", "save": True}
+    # "New chat" is pressed while the first question of all is still being answered.
+    first = client.post("/ask", json=body, headers=AUTH).json()["chat_id"]
+    now_open = client.get("/chat", headers=AUTH).json()
+    assert now_open["chat_id"] != first
+    assert now_open["messages"] == []
+    saved = client.post(f"/chats/{first}/activate", headers=AUTH).json()["messages"]
+    assert [m["content"] for m in saved if m["role"] == "user"] == ["insurance id"]
+
+    meanwhile["do"] = lambda: client.delete(f"/chats/{first}", headers=AUTH)
+    assert client.post("/ask", json=body, headers=AUTH).status_code == 200
+    assert client.get("/chat", headers=AUTH).json()["messages"] == []
+    listed = client.get("/chats", headers=AUTH).json()["chats"]
+    assert first not in [row["id"] for row in listed]
+
+
+def test_only_documents_in_cogdex_are_shown(client, tmp_path):
+    inside, outside = tmp_path / "Lease.txt", tmp_path / "Private.txt"
+    inside.write_text("Rent is due on the first.")
+    outside.write_text("secret")
+    client.post("/ingest", json={"path": str(inside)}, headers=AUTH)
+    path = client.get("/documents", headers=AUTH).json()["documents"][0]["path"]
+
+    found = client.post("/documents/preview", json={"path": path}, headers=AUTH)
+    assert found.json() == {"kind": "text", "pages": 0, "text": "Rent is due on the first."}
+    for url in ("/documents/preview", "/documents/page"):
+        assert client.post(url, json={"path": str(outside)}, headers=AUTH).status_code == 404
+        assert client.post(url, json={"path": path}).status_code == 401
+    assert client.post("/documents/page", json={"path": path}, headers=AUTH).status_code == 422

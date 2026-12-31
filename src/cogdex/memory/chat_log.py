@@ -3,6 +3,7 @@ import sqlite3
 from pathlib import Path
 
 ACTIVE_KEY = "active_chat_id"
+UNTITLED = "New chat"
 
 
 def thread_title(text: str) -> str:
@@ -45,7 +46,7 @@ class ChatLog:
             (ACTIVE_KEY, str(chat_id)),
         )
 
-    def create(self, title: str = "New chat") -> int:
+    def create(self, title: str = UNTITLED) -> int:
         chat_id = self.conn.execute(
             "INSERT INTO chats (title) VALUES (?)", (title,)
         ).lastrowid
@@ -55,11 +56,30 @@ class ChatLog:
         return chat_id
 
     def start_new(self) -> int:
-        """Open a blank thread. Reuse the current one if it has no messages yet."""
+        """Open a blank thread. Reuse the current one if nothing was asked in it yet."""
         current = self.active_id()
-        if current is not None and not self.messages(current):
+        if current is not None and not self.messages(current) and self._untitled(current):
             return current
         return self.create()
+
+    def _untitled(self, chat_id: int) -> bool:
+        row = self.conn.execute("SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return bool(row) and row["title"] in (UNTITLED, "")
+
+    def begin(self, question: str) -> int:
+        """The thread a question belongs to, settled before it is answered.
+
+        Naming it now also stops "New chat" from reusing it as a blank one while the
+        first answer is still being written.
+        """
+        chat_id = self.active_id() or self.create()
+        self._touch(chat_id, question)
+        return chat_id
+
+    def abandon(self, chat_id: int) -> None:
+        """The answer failed. A thread with nothing else in it is blank again."""
+        if not self.messages(chat_id):
+            self.conn.execute("UPDATE chats SET title = ? WHERE id = ?", (UNTITLED, chat_id))
 
     def activate(self, chat_id: int) -> None:
         self.set_active(chat_id)
@@ -107,14 +127,9 @@ class ChatLog:
             )
         return chats
 
-    def _ensure_active(self, question: str) -> int:
-        chat_id = self.active_id()
-        if chat_id is None:
-            return self.create(thread_title(question))
-        title_row = self.conn.execute(
-            "SELECT title FROM chats WHERE id = ?", (chat_id,)
-        ).fetchone()
-        if title_row and title_row["title"] in ("New chat", ""):
+    def _touch(self, chat_id: int, question: str) -> None:
+        """Name a new thread after its first question, and move it up the list."""
+        if self._untitled(chat_id):
             self.conn.execute(
                 "UPDATE chats SET title = ?, updated_at = datetime('now') WHERE id = ?",
                 (thread_title(question), chat_id),
@@ -124,7 +139,6 @@ class ChatLog:
                 "UPDATE chats SET updated_at = datetime('now') WHERE id = ?",
                 (chat_id,),
             )
-        return chat_id
 
     def append(
         self,
@@ -132,7 +146,14 @@ class ChatLog:
         answer: str,
         citations: list[str],
         sources: list[dict],
-    ) -> None:
+        chat_id: int,
+    ) -> bool:
+        """Save an exchange in the thread it was asked in, open or not.
+
+        False, saving nothing, if that thread was deleted while the answer was written.
+        """
+        if not self.conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone():
+            return False
         # Keep only the chunks behind a citation: the rest were retrieved but unused,
         # and each one is another copy of document text sitting in the chat log.
         cited = set(citations)
@@ -145,7 +166,7 @@ class ChatLog:
             for source in sources
             if source.get("source_path") and Path(source["source_path"]).name in cited
         ]
-        chat_id = self._ensure_active(question)
+        self._touch(chat_id, question)
         self.conn.execute(
             "INSERT INTO chat_messages (chat_id, role, content) VALUES (?, 'user', ?)",
             (chat_id, question),
@@ -155,6 +176,7 @@ class ChatLog:
             "VALUES (?, 'assistant', ?, ?, ?)",
             (chat_id, answer, json.dumps(citations), json.dumps(kept)),
         )
+        return True
 
     def messages(self, chat_id: int | None = None) -> list[dict]:
         target = chat_id if chat_id is not None else self.active_id()
