@@ -138,10 +138,62 @@ def is_a_bare_word_from_nowhere(answer: str, printed: str) -> bool:
     return not any(word.casefold() in known for word in words)
 
 
+_MEASURED = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s?(mg|mcg|ml|iu|kwh|lbs?|kg)\b", re.IGNORECASE)
+
+
+def unprinted_measures(answer: str, printed: str) -> list[str]:
+    """"40 mg" where the page has "10mg", and a 40 in somebody's address."""
+    real = {(number, unit.casefold()) for number, unit in _MEASURED.findall(printed)}
+    # A table may keep the unit in its heading.
+    units = {unit for _, unit in real}
+    return [
+        f"{number} {unit}"
+        for number, unit in _MEASURED.findall(answer)
+        if (number, unit.casefold()) not in real and (unit.casefold() in units or unit.casefold() in {"mg", "mcg", "ml", "iu"})
+    ]
+
+
+_DATED = re.compile(r"\b(?:expires?|expired|issued|due|valid until)\s+(?:on\s+)?\**([A-Z]{0,3}\d[\w-]{5,})\**\s*\.?\s*$", re.IGNORECASE)
+
+
+_ASKS_ID = re.compile(r"\b(?:id|number|no|account|policy|member|group)\b", re.IGNORECASE)
+_CODE = re.compile(r"(?<![\w$.,/-])[A-Z]{0,4}\d{3,}[A-Z\d]*(?![\w/-]|[.,]\d)")
+
+
+def finish_numbers(question: str, answer: str, printed: str) -> str:
+    """"W1234" where the card prints "W1234 56789". Half an ID looks whole.
+
+    Only a number that has the same rest everywhere it is printed is finished.
+    """
+    if not _ASKS_ID.search(question):
+        return answer
+
+    def whole(found: re.Match[str]) -> str:
+        code = found[0]
+        rests = set()
+        for line in printed.splitlines():
+            for spot in re.finditer(rf"(?<![\w$.,/-]){re.escape(code)}(?![\w/-]|[.,]\d)((?:[ \t]\d{{3,}}\b(?![/.,-]\d))*)", line):
+                labelled = re.search(r"\b(?:id|number|no|account|policy|member|group)\b|#", line[: spot.start()], re.IGNORECASE)
+                rests.add(spot[1] if code[0].isalpha() or labelled else "")
+        rest = next(iter(rests)) if len(rests) == 1 else ""
+        # "Policy 4471 2027" is a number and a year.
+        if not rest or re.search(r"\s(?:19|20)\d\d$", rest) or answer[found.end() :].startswith(rest):
+            return code
+        return code + rest
+
+    return _CODE.sub(whole, answer)
+
+
+def is_not_a_date(answer: str) -> bool:
+    """"The licence expires on 12345678": a number read out as a day."""
+    given = _DATED.search(answer.strip())
+    return bool(given) and not plausible_dates(given[1]) and not _compact_dates(given[1])
+
+
 def unsupported(answer: str, printed: str) -> list[str]:
     """What ``answer`` states that ``printed`` does not."""
     answer = in_initials(answer, printed)
-    missing = _unprinted_dates(answer, _dates(printed))
+    missing = _unprinted_dates(answer, _dates(printed)) + unprinted_measures(answer, printed)
     rest = _without_dates(answer)
 
     packed = re.sub(r"[\W_]", "", printed).upper()

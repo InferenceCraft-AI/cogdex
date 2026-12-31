@@ -8,8 +8,10 @@ that is — with no document citations.
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
+from cogdex.dates import plausible_dates
 from cogdex.memory.semantic import (
     _ID_DOCUMENT,
     _IDENTITY_PRIMARY,
@@ -491,6 +493,18 @@ def answer_about_someone_else(question: str, answer: str, documents: dict[str, s
     return first not in asked
 
 
+def named_on_a_page(documents: dict[str, str]) -> set[str]:
+    """First names a document prints for its holder. "Gym_Membership" names no Gym."""
+    from cogdex import labelled
+
+    found = set(_people_on_file(documents))
+    for path, text in documents.items():
+        page = labelled.read(path, text)
+        if page and page.named:
+            found |= page.holders
+    return {name.casefold() for name in found if len(name) > 1}
+
+
 def _people_on_file(documents: dict[str, str]) -> set[str]:
     """First names the index is sure are people, unlike known_given_names' "car"."""
     found = set()
@@ -573,7 +587,16 @@ def printed_only_for_others(question: str, answer: str, documents: dict[str, str
     for value in _stated(answer, question):
         spaced = r"\s+".join(re.escape(part) for part in value.split())
         printed = re.compile(rf"(?<!\w){spaced}(?!\w)", re.IGNORECASE)
-        files = [Path(path).name for path, text in documents.items() if printed.search(text)]
+        # "12 September 2028" is printed "09/12/2028", on somebody else's licence.
+        days = set(plausible_dates(value))
+        # "It expired 5 days ago (today is 31 December)": today is nobody's detail, though a permit may end on it.
+        if date.today() in days:
+            continue
+        files = [
+            Path(path).name
+            for path, text in documents.items()
+            if printed.search(text) or days and days <= set(plausible_dates(text))
+        ]
         if files and cites_only_other_people(question, files, documents):
             return True
     return False

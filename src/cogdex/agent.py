@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import accounts, addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, labelled, office, people, places, readout, taxform, travel
+from cogdex import accounts, addresses, admission, amounts, birthdays, brevity, expiry, followup, grounded, iddates, insurance, labelled, office, people, places, readout, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -649,6 +649,8 @@ def printed_in(answer: str, text: str, question: str = "") -> bool:
 _IN_THE_PAGES_WORDS = [
     (re.compile(r"\b(?:owe|bill|cost|much)\b", re.I), re.compile(r"\bpatient responsibility\b", re.I),
      "Patient responsibility is the amount owed."),
+    (re.compile(r"\b(?:cost|much|price|paid)\b", re.I), re.compile(r"^\s*(?:total )?charged\s*:", re.I | re.M),
+     "Charged is what it cost."),
 ]
 
 
@@ -855,6 +857,22 @@ class Agent:
                 "facts_used": [],
             }
 
+        asked_last = next((m["content"] for m in reversed(turns) if m.get("role") == "assistant"), "")
+        if turns and not asked_last.startswith(
+            (insurance.CLARIFY_PREFIX, people.CLARIFY_PREFIX, people.WHOSE_PREFIX)
+        ):
+            texts = self.semantic.document_texts()
+            names = people.named_on_a_page(texts)
+            whole = followup.spelled_out(question, turns, names)
+            if (
+                whole != question
+                or followup.stands_alone(question, names)
+                or followup.names_a_paper(question, [Path(path).stem for path in texts])
+            ):
+                # Without the earlier turns, which point at other people's papers.
+                result = self.ask(whole, max_tokens=max_tokens, temperature=temperature)
+                return {**result, "question": question}
+
         # "health" in reply to "Which insurance do you mean…?" is the original
         # question narrowed down, so answer that question.
         prompt_question = expand_abbreviations(question)
@@ -1056,7 +1074,7 @@ class Agent:
                 "facts_used": [],
             }
 
-        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits):
+        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits, readout.password):
             laid_out = reader(prompt_question, documents)
             if laid_out:
                 reply, paths = laid_out
@@ -1320,6 +1338,11 @@ class Agent:
                 expiry.in_date_or_not(prompt_question, answer, documents, citations, today) or answer
             )
             answer = readout.every_date(prompt_question, answer, citations, documents) or answer
+            answer = grounded.finish_numbers(
+                prompt_question,
+                answer,
+                "\n".join(text for path, text in documents.items() if Path(path).name in citations),
+            )
             answer = people.name_whose_it_is(prompt_question, answer, citations, documents)
         if (
             answered
@@ -1400,6 +1423,8 @@ class Agent:
                 sources.append(travel.summarize(text))
         sources += [c["content"] for c in chunks if not c.get("source_path")]
         if grounded.is_a_bare_word_from_nowhere(answer, "\n".join([*sources, *(c["content"] for c in chunks)])):
+            return None
+        if grounded.is_not_a_date(answer):
             return None
         if places.is_another_place(question, answer, sources):
             return None

@@ -235,6 +235,8 @@ def _fits(question: str, value: str) -> bool:
 
 def _say(label: str) -> str:
     """The label as it reads inside a sentence: "VIN" stays, "Policy Number" does not."""
+    if label.casefold() == "due":
+        return "due date"
     if label == "DBA":
         return "business name (DBA)"
     if label in ("PCP", "Hgt"):

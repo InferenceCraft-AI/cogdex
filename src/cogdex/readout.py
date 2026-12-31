@@ -128,6 +128,22 @@ def phone(question: str, documents: dict[str, str]) -> Found | None:
     return f"{asked['name'].capitalize()}'s phone number is **{number}**.", list(dict.fromkeys(paths))
 
 
+_ASKS_PASSWORD = re.compile(r"\bpass(?:word|code)\b", re.IGNORECASE)
+_WHERE_KEPT = re.compile(r"^[ \t]*((?:[\w-]+ ){0,2}pass(?:word|code) (?:location|hint))[ \t]*:[ \t]*(\S[^\n]{2,80})$", re.IGNORECASE | re.MULTILINE)
+
+
+def password(question: str, documents: dict[str, str]) -> Found | None:
+    """"Password location: on the back of the router" is not a password, nor is the SSID above it."""
+    if not _ASKS_PASSWORD.search(question):
+        return None
+    rest = re.sub(r"\bwi-?fi\b|\bnetwork\b|\bhome\b|\binternet\b", " ", _ASKS_PASSWORD.sub(" ", question), flags=re.IGNORECASE)
+    pages = _about(rest, documents, _WHERE_KEPT)
+    if len(pages) != 1 or re.search(r"^[ \t]*(?:[\w-]+ ){0,2}pass(?:word|code)[ \t]*:", documents[pages[0]], re.IGNORECASE | re.MULTILINE):
+        return None
+    label, value = _WHERE_KEPT.findall(documents[pages[0]])[0]
+    return f"The password itself isn't written there. It says: {label.strip()}: **{value.strip()}**.", pages
+
+
 _ASKS_DEPOSITS = re.compile(r"\b(?:total\s+)?deposits\b", re.IGNORECASE)
 _DEPOSITS = re.compile(r"^[ \t]*(?:total )?deposits\b[^\d$\n]{0,40}\$?(\d[\d,]*\.\d{2})[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _STATEMENT = re.compile(r"\b(?:beginning|opening|ending|closing) balance\b", re.IGNORECASE)
