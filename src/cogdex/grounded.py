@@ -14,6 +14,7 @@ import calendar
 import re
 from collections.abc import Iterable
 from datetime import date
+from itertools import pairwise
 
 from cogdex.dates import _scan, plausible_dates, reference_block
 from cogdex.expiry import _COMPACT, _compact_dates
@@ -31,8 +32,6 @@ _COMMON = {
     *(calendar.month_abbr[i].casefold() for i in range(1, 13)),
     *(day.casefold() for day in calendar.day_name),
     "yes", "not", "usd", "the",
-    # "Employer Identification Number (EIN)" for a printed "EIN".
-    "identification",
     # Labels the model puts in a table's first column.
     "start", "end", "total", "status", "type", "name", "number", "amount", "date", "item",
     "until", "from", "valid", "expires", "expiry", "issued", "holder", "person", "document",
@@ -105,8 +104,43 @@ def _headings(lines: list[str]) -> set[int]:
     return rules | {at - 1 for at in rules if at}
 
 
+_SPELLED_OUT = re.compile(r"\b((?:[A-Z][a-z]+\s+){1,5}[A-Z][a-z]+)\s+\(([A-Z]{2,6})\)")
+
+
+def in_initials(answer: str, printed: str) -> str:
+    """"AGI" for "Adjusted Gross Income (AGI)", when the page prints only "AGI"."""
+
+    def short(match: re.Match[str]) -> str:
+        initials = "".join(word[0] for word in match[1].split())
+        if initials.endswith(match[2]) and re.search(rf"\b{match[2]}\b", printed):
+            before = " ".join(match[1].split()[: len(initials) - len(match[2])])
+            return f"{before} {match[2]}".strip()
+        return match[0]
+
+    return _SPELLED_OUT.sub(short, answer)
+
+
+def printed_in_two(name: str, printed: str) -> bool:
+    """"FERNA LUNDEN" on the page is the "Fernalunden" on every other document."""
+    if len(name) < 8:
+        return False
+    whole = name.casefold()
+    words = re.findall(r"[^\W\d_]+", printed.casefold())
+    return any(first + second == whole for first, second in pairwise(words) if min(len(first), len(second)) > 2)
+
+
+def is_a_bare_word_from_nowhere(answer: str, printed: str) -> bool:
+    """"Paris", asked for the capital of France, with no page that says so."""
+    words = re.findall(r"[^\W\d_]{3,}", answer)
+    if not words or not all(word[0].isupper() for word in words) or len(answer.split()) > 3 or re.search(r"\d", answer) or words[0].casefold() in {"yes", "none", "not"}:
+        return False
+    known = {word.casefold() for word in re.findall(r"[^\W\d_]{3,}", printed)}
+    return not any(word.casefold() in known for word in words)
+
+
 def unsupported(answer: str, printed: str) -> list[str]:
     """What ``answer`` states that ``printed`` does not."""
+    answer = in_initials(answer, printed)
     missing = _unprinted_dates(answer, _dates(printed))
     rest = _without_dates(answer)
 
@@ -119,7 +153,7 @@ def unsupported(answer: str, printed: str) -> list[str]:
     words = {word.casefold() for word in re.findall(r"[^\W\d_]{2,}", printed)}
     for name in _NAME.finditer(rest):
         word = re.sub(r"['’]s$", "", name[0]).casefold()
-        if word not in words | _COMMON and not _STARTS.search(rest[: name.start()]):
+        if word not in words | _COMMON and not printed_in_two(word, printed) and not _STARTS.search(rest[: name.start()]):
             missing.append(name[0])
     return missing
 

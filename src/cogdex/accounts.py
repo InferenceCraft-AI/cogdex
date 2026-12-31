@@ -227,6 +227,43 @@ def _one(pattern: re.Pattern[str], text: str) -> str | None:
     return next(iter(found.values())) if len(found) == 1 else None
 
 
+_ASKS_WHEN_TAKEN = re.compile(
+    r"\bwhen\b.*\b(?:charged?|charging|withdraw\w*|draft\w*|debit(?:ed)?|take|taken|auto-?pay)\b", re.IGNORECASE
+)
+_TAKEN_WORDS = re.compile(
+    r"\b(?:when|will|would|does|do|is|be|charged?|charging|withdraw\w*|draft\w*|debit(?:ed)?|take|taken|out|auto-?pay|"
+    r"my|our|the|card|bank|account|credit|payment|money|for|from|by|bill)\b",
+    re.IGNORECASE,
+)
+
+
+def _taken(question: str, documents: dict[str, str], known: set[str]) -> tuple[str, list[str]] | None:
+    """"When will the co-op charge my card?" is the "Credit Card Draft on" date."""
+    if not _ASKS_WHEN_TAKEN.search(question) or not re.search(r"\b(?:card|bank|account|bill|payment|auto-?pay)\b", question, re.IGNORECASE):
+        return None
+    found = _bills_of(_TAKEN_WORDS.sub(" ", question), documents, known)
+    if not found:
+        return None
+    days = {path: day for path, text in found[3].items() if (day := _one(_TAKEN_ON, text))}
+    if len(_distinct(days)) != 1:
+        return None
+    return f"The payment will be taken on **{next(iter(days.values()))}**.", list(days)
+
+
+_INVOICE_TO = re.compile(r"\b(?:invoice|bill)\s+(?:sent\s+)?to\s+(?P<company>[^?.!]{3,60})", re.IGNORECASE)
+
+
+def _sent_to(question: str, documents: dict[str, str], known: set[str]) -> dict[str, str]:
+    """"Tess's invoice to Fern Fiber": from Tess, and not the bill Fern Fiber sends."""
+    asked = _INVOICE_TO.search(question)
+    if not asked:
+        return {}
+    company = " ".join(asked["company"].split())
+    people = {name for name in known if _has(question[: asked.start()], name)}
+    to = re.compile(rf"^\s*(?:bill(?:ed)? to|to|client|customer)\s*:\s*{re.escape(company)}\b", re.IGNORECASE | re.MULTILINE)
+    return {path: text for path, text in documents.items() if people and to.search(text) and all(_has(text, name) for name in people)}
+
+
 def bill(question: str, documents: dict[str, str], known: set[str]) -> tuple[str | None, list[str]] | None:
     """What a named company's bill comes to, or when it is due, and the bills to read.
 
@@ -235,11 +272,18 @@ def bill(question: str, documents: dict[str, str], known: set[str]) -> tuple[str
     these bills alone. None means no company was named, or it sent nothing.
     """
     when, how_much = bool(_ASKS_WHEN.search(question)), bool(_ASKS_HOW_MUCH.search(question))
+    taken_on = _taken(question, documents, known)
+    if taken_on:
+        return taken_on
     if when == how_much or not _ABOUT_A_BILL.search(question) or when and not re.search(r"\bdue\b", question, re.IGNORECASE):
         return None
     # A word that is neither the company nor asking stays, and no bill is "from" it:
     # "the late fee on my cable bill" is not answered here.
-    found = _bills_of(_BILL_WORDS.sub(" ", question), documents, known)
+    invoices = _sent_to(question, documents, known)
+    if invoices:
+        found = set(), set(), invoices, invoices
+    else:
+        found = _bills_of(_BILL_WORDS.sub(" ", question), documents, known)
     if not found or not found[2]:
         return None
     people, service, sent, bills = found

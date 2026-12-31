@@ -21,7 +21,7 @@ _AMOUNT = re.compile(
 _KINDS = {
     "rent": r"rent|\w*miete|alquiler|renta",
     "deposit": r"deposit|\w*kaution|dep[oó]sito|fianza",
-    "deductible": r"deductibles?|selbstbeteiligung|deducible",
+    "deductible": r"deductibles?|(?:inn|oon) ded|selbstbeteiligung|deducible",
     "copay": r"co-?pay(?:ment)?s?",
     "premium": r"premiums?|versicherungsbeitrag|prima",
     "coverage": r"coverage|liability|dwelling|cobertura|deckungssumme",

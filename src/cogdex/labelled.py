@@ -39,6 +39,12 @@ _SAME = [
     # Glasses prescriptions print the Latin: oculus dexter, oculus sinister.
     (r"\bright\s+eye\b|\bod\b", " od "),
     (r"\bleft\s+eye\b|\bos\b", " os "),
+    (r"\bdba\b|\bdoing\s+business\s+as\b|\b(?:business|trade)\s+name\b", " dba "),
+    (r"\bpcp\b|\bprimary\s+care\s+(?:physician|doctor|provider)\b|\bfamily\s+doctor\b", " doctor "),
+    (r"\bhgt\b", " height "),
+    (r"\badjusted\s+gross\s+income\b", " agi "),
+    # What an investment account is worth is its balance.
+    (r"\b(?:total|account|portfolio)\s+value\b", " balance "),
     (r"\bautomobile\b|\bauto\b", " car "),
     (r"\bhomeowners?\b", " home "),
     (r"\brenter'?s\b", " renters "),
@@ -95,6 +101,8 @@ class Reading:
     named: bool
     # (words of the label, the label to say, value, whether checked while extracting)
     values: tuple[tuple[frozenset[str], str, str, bool], ...]
+    # "Sam Rivera's" says no more than "Sam's".
+    surnames: frozenset[str] = frozenset()
 
 
 def _words(text: str) -> frozenset[str]:
@@ -117,6 +125,10 @@ def _pairs(text: str) -> list[tuple[str, str]]:
         if not line or len(line) > 160:
             continue
         columns = [part for part in re.split(r"\s{2,}|\t+", line.strip("| ")) if part]
+        # "Name: Nia Cole | DOB: 10/28/2021 | PCP: Dr. Lund"
+        barred = [part.strip() for part in line.split(" | ")]
+        if len(barred) > 1 and all(re.match(r"[^:]{2,58}:\s*\S", part) for part in barred):
+            columns = barred
         labelled = [part for part in columns if re.match(r"[^:]{2,58}:\s*\S", part)]
         if len(labelled) > 1 and len(labelled) == len(columns):
             pieces = columns
@@ -154,7 +166,10 @@ def read(path: str, text: str) -> Reading | None:
     stem = Path(path).stem
     if stem.upper().endswith("INDEX") or is_travel_history(text):
         return None
-    head = [line for line in text.splitlines() if line.strip()][:3]
+    lines = [line for line in text.splitlines() if line.strip()]
+    # Under a few lines of its own details, the letterhead is still the first heading.
+    past = next((at for at, line in enumerate(lines[:5]) if not _pairs(line)), 0)
+    head = lines[: max(3, past + 1)]
     # Its headings, not a field that happens to be on the first lines.
     headings = [
         line for line in head if len(line) < 80 and not _pairs(line) and not line.rstrip().endswith(":")
@@ -182,7 +197,10 @@ def read(path: str, text: str) -> Reading | None:
             values.append((words, label, field.object, True))
     checked = {words for words, *_ in values}
     named = False
+    surnames: set[str] = set()
     for label, value in _pairs(text):
+        if (_HOLDER_LABEL.fullmatch(label) or label.casefold() == "child") and not re.search(r"\d", value):
+            surnames |= set(re.findall(r"[^\W\d_]{2,}", value.casefold())[1:])
         if not holders and not named and _HOLDER_LABEL.fullmatch(label) and not re.search(r"\d", value):
             holders += _people(value)
             named = True
@@ -194,7 +212,7 @@ def read(path: str, text: str) -> Reading | None:
     if not holders:
         first = re.findall(r"[A-Z]?[a-z]+|[A-Z]+", stem)
         holders = [word.casefold() for word in first]
-    return Reading(path, title, frozenset(holders), owner, kind, by_page, tuple(values))
+    return Reading(path, title, frozenset(holders), owner, kind, by_page, tuple(values), frozenset(surnames))
 
 
 _MONEY = re.compile(
@@ -217,6 +235,10 @@ def _fits(question: str, value: str) -> bool:
 
 def _say(label: str) -> str:
     """The label as it reads inside a sentence: "VIN" stays, "Policy Number" does not."""
+    if label == "DBA":
+        return "business name (DBA)"
+    if label in ("PCP", "Hgt"):
+        return {"PCP": "doctor (PCP)", "Hgt": "height"}[label]
     if label in ("OD", "OS"):
         return f"{'right' if label == 'OD' else 'left'} eye ({label})"
     return " ".join(
@@ -291,7 +313,9 @@ def answer(
             names.add(name)
         else:
             rest.append(word)
-    wanted = _words(" ".join(rest)) - _ASKING
+    # "What hotel did we stay at" is not about the line "Stay: 12-19 Jun".
+    asked = re.sub(r"\b(did\s+(?:\w+\s+){1,3})(?:stay|take)\b|\bdoes(\s+(?:\w+\s+){0,2})take\b", r"\1\2", " ".join(rest), flags=re.IGNORECASE)
+    wanted = _words(asked) - _ASKING
     if wanted == {"licence"}:
         # "What's Maya's DL?" is asking for its number.
         wanted = frozenset({"licence", "number"})
@@ -309,17 +333,23 @@ def answer(
         if page is None or (names and not names <= page.holders):
             continue
         for words, label, value, _ in page.values:
-            left = wanted - words
+            left = wanted - words - (page.surnames if names else frozenset())
             # "Policy: HR-33019" is the policy number.
             if "number" in left and re.fullmatch(r"(?=(?:\S*\d){3})[A-Z\d][A-Z\d-]*", value):
                 left -= {"number"}
                 label = f"{label} number"
-            if not words <= wanted or not left <= page.title:
+            # A Social Security card's one number.
+            on_card = (
+                wanted == {"ssn"}
+                and words == {"number"}
+                and re.fullmatch(r"[\d*Xx\u2022]{3}-?[\d*Xx\u2022]{2}-?\d{4}", value)
+            )
+            if not (words <= wanted or on_card) or not left <= page.title:
                 continue
             # "Number  4" beside "Leo's visa number": the label has to say which.
             if words <= _VAGUE and not (wanted - words):
                 continue
-            if words <= {"number", "name", "type", "code"}:
+            if words <= {"number", "name", "type", "code"} and not on_card:
                 continue
             # "Bill date" on the gas bill: "bill" only says which document was meant.
             if words <= page.title:

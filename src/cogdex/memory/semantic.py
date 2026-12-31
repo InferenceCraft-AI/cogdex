@@ -319,8 +319,17 @@ def _chunk_key(chunk: dict) -> tuple:
 # How a document says it. Only for picking one more document to read.
 _NEAR_WORDS = {
     "married": ("marriage",), "marry": ("marriage",), "wedding": ("marriage",),
-    "parents": ("mother", "father"), "ssn": ("social", "security"),
+    "parents": ("mother", "father"), "ssn": ("social", "security"), "social": ("ssn",),
+    "born": ("birth",), "doctor": ("pcp", "physician"), "medicine": ("pharmacy", "prescription"),
+    "medication": ("pharmacy", "prescription"), "prescribed": ("pharmacy", "prescription"),
+    "pediatrician": ("pediatrics", "pediatric"), "emergency": ("er",), "er": ("emergency",),
 }
+
+
+def _given_names(texts: dict[str, str]) -> set[str]:
+    from cogdex.people import known_given_names
+
+    return known_given_names(texts)
 
 
 def _word_in_text(word: str, text: str) -> bool:
@@ -1020,26 +1029,37 @@ class SemanticMemory:
         first = by_name[:1] + by_text[:1] + by_name[1:2] + by_text
         chosen = list(dict.fromkeys(first))[:limit]
         # One more: vectors passed over the receipt that prints "Lisinopril 10mg".
+        # "ER" is too short for the words above.
+        words |= {word.lower() for word in re.findall(r"\b[A-Z]{2}\b", query)} - _FTS_STOPWORDS
         return list(dict.fromkeys([*chosen, *self._by_rare_words(words)]))
 
     def _by_rare_words(self, words: set[str]) -> list[str]:
         """The one document that prints most of the question's uncommon words, if any does."""
-        words = words | {near for word in words for near in _NEAR_WORDS.get(word, ())}
         texts = self.document_texts()
         holding: dict[str, set[str]] = {}
+        titled: dict[str, set[str]] = {}
         for path, text in texts.items():
-            printed = set(re.findall(r"[^\W\d_]{3,}", f"{' '.join(_name_words(path))} {text}".lower()))
-            for word in words & printed:
-                holding.setdefault(word, set()).add(path)
+            title = set(re.findall(r"[^\W\d_]{2,}", " ".join([re.sub(r"[\W_]+", " ", Path(path).stem), text[:300]]).lower()))
+            printed = title | set(re.findall(r"[^\W\d_]{2,}", text.lower()))
+            for word in words:
+                said = {word, *_NEAR_WORDS.get(word, ())}
+                if said & printed:
+                    holding.setdefault(word, set()).add(path)
+                if said & title:
+                    titled.setdefault(word, set()).add(path)
+        # A paper with everyone who was named comes before one with more of the other words.
+        names = [paths for word, paths in holding.items() if word in _given_names(texts)]
+        everyone = set.intersection(*names) if names else set()
         scores: dict[str, float] = {}
-        for paths in holding.values():
-            for path in paths:
-                scores[path] = scores.get(path, 0) + math.log(1 + len(texts) / len(paths))
+        for word, paths in holding.items():
+            for path in paths & everyone if everyone else paths:
+                rare = math.log(1 + len(texts) / len(paths))
+                # A tax return prints "marriage" somewhere. A marriage certificate starts with it.
+                scores[path] = scores.get(path, 0) + rare * (2 if path in titled.get(word, ()) else 1)
         ranked = sorted(scores, key=lambda path: (-scores[path], path))
-        # A tie says the words do not settle which document it is.
-        if not ranked or len(ranked) > 1 and scores[ranked[0]] == scores[ranked[1]]:
-            return []
-        return ranked[:1]
+        best = [path for path in ranked if scores[path] == scores[ranked[0]]]
+        # Level with many others says the words do not settle which document it is.
+        return best if len(best) <= 2 else []
 
     def best_passages(self, query: str, source: str, limit: int = 8) -> list[dict]:
         """One document's passages for ``query``, in reading order; all of a short one."""
