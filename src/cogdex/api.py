@@ -46,9 +46,9 @@ from cogdex.api_models import (
     ReviewModel,
     ReviewsResponse,
     SetupStatus,
-    SourceChunk,
     SkippedFile,
     SkippedFilesResponse,
+    SourceChunk,
     SyncEvent,
     SyncEventsResponse,
     SyncFolderRequest,
@@ -85,18 +85,18 @@ from cogdex.review import (
     pending_under,
 )
 from cogdex.sync.worker import (
-    SyncPaused,
     FolderWatcher,
+    SyncPaused,
     current_sync_dir,
     latest_event_id,
     recent_events,
+    reread_all,
+    resume_sync,
+    save_sync_dir,
     skip_reason,
     skipped_files,
     sync_dir_missing,
     sync_paused,
-    reread_all,
-    resume_sync,
-    save_sync_dir,
 )
 
 settings = get_settings()
