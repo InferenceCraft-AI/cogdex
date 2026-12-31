@@ -43,6 +43,8 @@ password-locked PDF stays unread until you add an unlocked copy.
 Your documents, questions and answers stay on your Mac. There is no account and no
 cloud AI service.
 
+The Mac app has its own AI engine. If you also use Ollama, Cogdex leaves yours alone.
+
 Cogdex uses the internet to download the AI engine and models during setup, and to
 check for updates when you ask it to.
 

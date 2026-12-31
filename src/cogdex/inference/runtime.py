@@ -12,10 +12,13 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import tarfile
+import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -36,6 +39,7 @@ _WAIT_ATTEMPTS = 40
 _WAIT_SECONDS = 0.5
 # Engine Cogdex launched itself. Never an Ollama.app the user already had open.
 _started_engine: subprocess.Popen | None = None
+_start_lock = threading.Lock()
 
 
 def engine_dir(settings: Settings | None = None) -> Path:
@@ -68,8 +72,9 @@ def _is_executable(path: Path) -> bool:
 
 def engine_binary(settings: Settings | None = None) -> Path | None:
     """Path to an engine we can launch: Cogdex-managed first, then PATH."""
+    settings = settings or get_settings()
     managed = managed_engine_binary(settings)
-    if managed is not None:
+    if managed is not None or settings.own_engine:
         return managed
     for candidate in (
         shutil.which("ollama"),
@@ -86,13 +91,15 @@ def engine_binary(settings: Settings | None = None) -> Path | None:
     return None
 
 
-def engine_app() -> Path | None:
+def engine_app(settings: Settings | None = None) -> Path | None:
+    if (settings or get_settings()).own_engine:
+        return None
     app = Path("/Applications/Ollama.app")
     return app if app.is_dir() else None
 
 
 def engine_installed(settings: Settings | None = None) -> bool:
-    return engine_binary(settings) is not None or engine_app() is not None
+    return engine_binary(settings) is not None or engine_app(settings) is not None
 
 
 def engine_reachable(settings: Settings | None = None) -> bool:
@@ -106,6 +113,9 @@ def engine_reachable(settings: Settings | None = None) -> bool:
 
 def _engine_env(settings: Settings) -> dict[str, str]:
     env = os.environ.copy()
+    if settings.own_engine:
+        # Set for the user's own Ollama, not for this one.
+        env = {name: value for name, value in env.items() if not name.startswith("OLLAMA_")}
     env["OLLAMA_MODELS"] = str(settings.resolved_models_dir)
     host = settings.ollama_base_url.replace("https://", "").replace("http://", "")
     env["OLLAMA_HOST"] = host
@@ -114,9 +124,17 @@ def _engine_env(settings: Settings) -> dict[str, str]:
 
 def start_engine(settings: Settings | None = None) -> None:
     """Launch the local engine if it is installed. No-op if already running."""
+    # Setup and the folder watcher can both ask at once. The second launch would fail,
+    # and replace the only record of the first, which then outlived the app.
+    with _start_lock:
+        _start_engine(settings or get_settings())
+
+
+def _start_engine(settings: Settings) -> None:
     global _started_engine
-    settings = settings or get_settings()
     settings.ensure_dirs()
+    if _started_engine is not None and _started_engine.poll() is None:
+        return
     if engine_reachable(settings):
         return
     binary = engine_binary(settings)
@@ -132,7 +150,7 @@ def start_engine(settings: Settings | None = None) -> None:
             )
         return
 
-    app = engine_app()
+    app = engine_app(settings)
     if app is not None:
         # The user already has Ollama.app. Do not take ownership of it.
         subprocess.Popen(
@@ -179,6 +197,17 @@ def wait_until_reachable(settings: Settings | None = None) -> bool:
             return True
         time.sleep(_WAIT_SECONDS)
     return engine_reachable(settings)
+
+
+def port_taken(settings: Settings | None = None) -> bool:
+    """Whether something that is not an engine holds the engine's address."""
+    settings = settings or get_settings()
+    address = urlsplit(settings.ollama_base_url)
+    try:
+        with socket.create_connection((address.hostname or "127.0.0.1", address.port or 80), timeout=1):
+            return not engine_reachable(settings)
+    except OSError:
+        return False
 
 
 def install_engine(settings: Settings | None = None) -> Path:
@@ -303,7 +332,7 @@ def friendly_engine_error(exc: BaseException, *, downloading: bool = False) -> s
     text = str(exc).lower()
     if _DISK_FULL.search(text):
         return "This Mac is out of space. Free up about 5 GB, then try again."
-    if _ENGINE_TOO_OLD.search(text):
+    if _ENGINE_TOO_OLD.search(text) and not get_settings().own_engine:
         # The one case that has to name Ollama: the user installed it, and only
         # they can update it.
         return (

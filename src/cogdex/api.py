@@ -68,6 +68,7 @@ from cogdex.inference.runtime import (
     ensure_models,
     friendly_engine_error,
     install_engine,
+    port_taken,
     status_message,
     stop_engine,
 )
@@ -613,7 +614,12 @@ def setup_prepare() -> PrepareResponse:
             engine_installed=engine_installed(settings),
             engine_running=False,
             models_ready=False,
-            message="Cogdex couldn’t start its assistant. Quit Cogdex and open it again.",
+            message=(
+                "Another app on this Mac is in the way of Cogdex’s assistant. "
+                "Restart your Mac, then open Cogdex first."
+                if port_taken(settings)
+                else "Cogdex couldn’t start its assistant. Quit Cogdex and open it again."
+            ),
         )
 
     try:

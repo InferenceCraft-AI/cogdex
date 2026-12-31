@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     inference_backend: str = "ollama"
     ollama_base_url: str = "http://127.0.0.1:11434"
+    # The Mac app turns this on, with a port of its own (see backend.rs): use only the
+    # engine Cogdex downloaded, and never an Ollama the user installed themselves.
+    own_engine: bool = False
     chat_model: str = "qwen3.5:2b-q4_K_M"
     embedding_model: str = "embeddinggemma-2:270m"
     embedding_dim: int = 768

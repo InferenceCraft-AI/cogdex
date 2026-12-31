@@ -1,9 +1,11 @@
 import hashlib
 import io
 import os
+import socket
 import subprocess
 import sys
 import tarfile
+import threading
 from pathlib import Path
 
 import httpx
@@ -283,3 +285,81 @@ def test_model_download_progress_is_visible_then_cleared(monkeypatch: pytest.Mon
         ("embedding", 40, 100),
     ]
     assert progress.snapshot() is None
+
+
+def test_the_mac_app_never_uses_an_ollama_the_user_installed(tmp_path: Path, monkeypatch) -> None:
+    theirs = tmp_path / "bin" / "ollama"
+    theirs.parent.mkdir()
+    theirs.write_text("#!/bin/sh\n")
+    theirs.chmod(0o755)
+    monkeypatch.setattr(runtime.shutil, "which", lambda _name: str(theirs))
+    shared = Settings(data_dir=tmp_path / "data")
+    own = Settings(data_dir=tmp_path / "data", own_engine=True)
+    assert runtime.engine_binary(shared) == theirs
+    # So setup downloads Cogdex's own.
+    assert runtime.engine_binary(own) is None
+    assert runtime.engine_app(own) is None
+    assert not runtime.engine_installed(own)
+
+    mine = tmp_path / "data" / "engine" / "ollama"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("#!/bin/sh\n")
+    mine.chmod(0o755)
+    assert runtime.engine_binary(own) == mine
+
+
+def test_the_users_ollama_settings_do_not_reach_the_apps_engine(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "512")
+    monkeypatch.setenv("OLLAMA_HOST", "0.0.0.0:11434")
+    env = runtime._engine_env(
+        Settings(data_dir=tmp_path, own_engine=True, ollama_base_url="http://127.0.0.1:8743")
+    )
+    assert env["OLLAMA_HOST"] == "127.0.0.1:8743"
+    assert env["OLLAMA_MODELS"] == str(tmp_path / "models")
+    assert "OLLAMA_CONTEXT_LENGTH" not in env
+    assert runtime._engine_env(Settings(data_dir=tmp_path))["OLLAMA_CONTEXT_LENGTH"] == "512"
+
+
+def test_another_app_on_the_engines_port_is_noticed(tmp_path: Path) -> None:
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{other.getsockname()[1]}"
+        settings = Settings(data_dir=tmp_path, ollama_base_url=address)
+        assert not runtime.port_taken(settings)
+        other.listen()
+        monkey = pytest.MonkeyPatch()
+        monkey.setattr(runtime, "engine_reachable", lambda _settings: False)
+        assert runtime.port_taken(settings)
+        monkey.setattr(runtime, "engine_reachable", lambda _settings: True)
+        assert not runtime.port_taken(settings)
+        monkey.undo()
+
+
+def test_two_requests_at_once_start_one_engine(tmp_path: Path, monkeypatch) -> None:
+    binary = tmp_path / "engine" / "ollama"
+    binary.parent.mkdir()
+    binary.write_text("#!/bin/sh\nsleep 30\n")
+    binary.chmod(0o755)
+    settings = Settings(data_dir=tmp_path, sync_dir=tmp_path / "sync", log_dir=tmp_path / "logs", own_engine=True)
+    monkeypatch.setattr(runtime, "engine_reachable", lambda _settings: False)
+    launched = []
+    popen = subprocess.Popen
+
+    def record(*args, **kwargs):
+        launched.append(popen(*args, **kwargs))
+        return launched[-1]
+
+    monkeypatch.setattr(runtime.subprocess, "Popen", record)
+    threads = [threading.Thread(target=start_engine, args=(settings,)) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    try:
+        assert len(launched) == 1
+        stop_engine()
+        assert launched[0].poll() is not None
+    finally:
+        for proc in launched:
+            if proc.poll() is None:
+                proc.kill()

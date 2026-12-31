@@ -8,7 +8,8 @@ in the project root.
 | `COGDEX_DATA_DIR`         | `~/Library/Application Support/Cogdex` | Database and models live here           |
 | `COGDEX_SYNC_DIR`         | `~/Documents/Cogdex_Sync`              | Folder watched by `cogdex sync`         |
 | `COGDEX_API_TOKEN`        | generated and printed at startup       | Bearer token for the API                |
-| `COGDEX_OLLAMA_BASE_URL`  | `http://127.0.0.1:11434`               |                                         |
+| `COGDEX_OLLAMA_BASE_URL`  | `http://127.0.0.1:11434`               | The Mac app sets port 8743              |
+| `COGDEX_OWN_ENGINE`       | `false`                                | On in the Mac app: ignore your Ollama   |
 | `COGDEX_CHAT_MODEL`       | `qwen3.5:2b-q4_K_M`                    | Any model in `ollama list`              |
 | `COGDEX_EMBEDDING_MODEL`  | `embeddinggemma-2:270m`                | Changing this clears the index          |
 | `COGDEX_EMBEDDING_DIM`    | `768`                                  | Must match the embedding model          |

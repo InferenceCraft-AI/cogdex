@@ -12,6 +12,16 @@ use crate::diagnostics::log_stdio;
 const DEFAULT_BASE: &str = "http://127.0.0.1:8742";
 const HEALTH_PATH: &str = "/health";
 
+/// The installed app runs only the engine it downloaded, on a port of its own, so
+/// that it and an Ollama the user installed never meet. `tauri dev` uses the
+/// developer's Ollama, as the README says.
+const OWN_ENGINE: bool = !cfg!(debug_assertions);
+pub const ENGINE_BASE: &str = if OWN_ENGINE {
+    "http://127.0.0.1:8743"
+} else {
+    "http://127.0.0.1:11434"
+};
+
 #[derive(Default)]
 pub struct BackendState {
     child: Mutex<Option<Child>>,
@@ -24,6 +34,7 @@ impl BackendState {
         if let Ok(mut guard) = self.child.lock() {
             if let Some(mut child) = guard.take() {
                 terminate_process_group(&mut child);
+                stop_own_engine();
             }
         }
         if let Ok(mut guard) = self.engine.lock() {
@@ -32,6 +43,31 @@ impl BackendState {
             }
         }
     }
+}
+
+/// The backend starts the engine during setup, and is killed before it can stop it
+/// when the user quits while something is downloading or being read.
+fn stop_own_engine() {
+    if !OWN_ENGINE {
+        return;
+    }
+    if let Some(binary) = managed_engine_binary() {
+        let _ = Command::new("pkill")
+            .args(["-TERM", "-f", &own_engine_pattern(&binary)])
+            .status();
+    }
+}
+
+/// Matches only the engine in Cogdex's own folder, by its full path.
+fn own_engine_pattern(binary: &Path) -> String {
+    let mut pattern = String::from("^");
+    for c in binary.to_string_lossy().chars() {
+        if c.is_ascii_punctuation() && c != '/' && c != '_' && c != '-' {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern + " serve$"
 }
 
 /// SIGTERM the child's process group, wait ~3s, then SIGKILL. The backend is
@@ -76,7 +112,7 @@ pub struct BackendInfo {
 }
 
 fn ollama_ok() -> bool {
-    ureq::get("http://127.0.0.1:11434/api/tags")
+    ureq::get(&format!("{ENGINE_BASE}/api/tags"))
         .timeout(Duration::from_secs(2))
         .call()
         .map(|r| r.status() == 200)
@@ -118,6 +154,9 @@ fn managed_engine_binary() -> Option<PathBuf> {
 }
 
 fn system_engine_binary() -> Option<PathBuf> {
+    if OWN_ENGINE {
+        return None;
+    }
     for candidate in [
         format!("{}/.local/bin/ollama", dirs_home()),
         "/opt/homebrew/bin/ollama".to_string(),
@@ -137,10 +176,18 @@ fn start_engine_binary(binary: &Path) -> Option<Child> {
     let _ = std::fs::create_dir_all(&models);
     let (out, err) = log_stdio("engine");
     let mut cmd = Command::new(binary);
+    if OWN_ENGINE {
+        // Set for the user's own Ollama, not for this one.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("OLLAMA_") {
+                cmd.env_remove(name);
+            }
+        }
+    }
     cmd.arg("serve")
         .current_dir(binary.parent().unwrap_or(binary))
         .env("OLLAMA_MODELS", &models)
-        .env("OLLAMA_HOST", "127.0.0.1:11434")
+        .env("OLLAMA_HOST", ENGINE_BASE.trim_start_matches("http://"))
         .stdout(out)
         .stderr(err);
     #[cfg(unix)]
@@ -171,7 +218,7 @@ fn ensure_ollama(state: &BackendState) {
         }
         return;
     }
-    if Path::new("/Applications/Ollama.app").is_dir() {
+    if !OWN_ENGINE && Path::new("/Applications/Ollama.app").is_dir() {
         let _ = Command::new("open").args(["-a", "Ollama"]).spawn();
         for _ in 0..30 {
             if ollama_ok() {
@@ -298,6 +345,14 @@ fn apply_process_group(cmd: &mut Command) {
     }
 }
 
+/// Tell the backend which engine to use. A developer's own settings are left alone.
+fn apply_engine(cmd: &mut Command) {
+    if OWN_ENGINE {
+        cmd.env("COGDEX_OLLAMA_BASE_URL", ENGINE_BASE)
+            .env("COGDEX_OWN_ENGINE", "true");
+    }
+}
+
 fn spawn_bundled(python: &Path, token: &str, port: u16) -> Result<Child, String> {
     let data = cogdex_data_dir();
     let _ = std::fs::create_dir_all(&data);
@@ -311,6 +366,7 @@ fn spawn_bundled(python: &Path, token: &str, port: u16) -> Result<Child, String>
         .args(["-m", "cogdex.cli", "serve", "--port", &port.to_string()])
         .stdout(out)
         .stderr(err);
+    apply_engine(&mut cmd);
     apply_process_group(&mut cmd);
     cmd.spawn()
         .map_err(|_| "Cogdex couldn't start. Quit the app and open it again.".to_string())
@@ -329,6 +385,7 @@ fn spawn_dev(repo: &Path, token: &str, port: u16) -> Result<Child, String> {
         .args(["run", "cogdex", "serve", "--port", &port.to_string()])
         .stdout(out)
         .stderr(err);
+    apply_engine(&mut cmd);
     apply_process_group(&mut cmd);
     cmd.spawn()
         .map_err(|_| "Cogdex couldn't start. Quit the app and open it again.".to_string())
@@ -469,4 +526,19 @@ pub fn ensure_backend(app: AppHandle, state: State<'_, BackendState>) -> Result<
         healthy: true,
         message: "Cogdex is ready".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_engine_pattern;
+    use std::path::Path;
+
+    #[test]
+    fn only_the_engine_in_cogdexs_folder_is_stopped() {
+        let binary = Path::new("/Users/sam.a/Library/Application Support/Cogdex/engine/ollama");
+        assert_eq!(
+            own_engine_pattern(binary),
+            "^/Users/sam\\.a/Library/Application Support/Cogdex/engine/ollama serve$"
+        );
+    }
 }

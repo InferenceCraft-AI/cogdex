@@ -134,7 +134,7 @@ fn report(version: &str) -> String {
         arch = std::env::consts::ARCH,
         chip = run("sysctl", &["-n", "machdep.cpu.brand_string"]),
         backend = reachable("http://127.0.0.1:8742/health"),
-        engine = reachable("http://127.0.0.1:11434/api/version"),
+        engine = reachable(&format!("{}/api/version", crate::backend::ENGINE_BASE)),
         backend_log = tail("backend", BACKEND_LINES),
         engine_log = tail("engine", ENGINE_LINES),
     );
