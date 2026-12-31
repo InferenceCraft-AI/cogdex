@@ -57,15 +57,15 @@ export function DocumentsView({
           <h1 className="text-[22px] font-semibold tracking-tight">Documents</h1>
           {syncDir && !folderNotice && (
             <p className="mt-1 text-sm text-on-surface-variant">
-              Anything you put in{" "}
+              Your Cogdex folder is{" "}
               <button
                 type="button"
                 onClick={() => openOnMac(syncDir)}
                 className="font-medium text-primary hover:underline"
               >
                 {shortenHome(syncDir)}
-              </button>{" "}
-              is added for you.
+              </button>
+              . Cogdex reads the files you put there.
             </p>
           )}
         </div>

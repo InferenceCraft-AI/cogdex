@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, fetchSetupStatus, prepareEngine } from "../api";
 import { BrandMark } from "../components/BrandMark";
+import { FolderNotice } from "../components/FolderNotice";
 import { Icon } from "../components/Icon";
 import { MacRequirementsNotice } from "../components/MacRequirementsNotice";
 import { describeDownload, type Sample } from "../downloadProgress";
@@ -201,6 +202,13 @@ export function SetupWizard({
             />
           ))}
         </div>
+
+        {status?.sync_dir && (
+          <FolderNotice
+            syncDir={status.sync_dir}
+            onChanged={() => void refresh().catch(() => undefined)}
+          />
+        )}
 
         <div className="flex items-center justify-between border-t border-outline-variant/10 pt-6">
           <button
