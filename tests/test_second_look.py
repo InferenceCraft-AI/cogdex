@@ -59,3 +59,23 @@ def test_printed_in_reads_numbers_the_way_people_write_them() -> None:
     assert printed_in("It costs $15.00.", "15 dólares")
     assert not printed_in("The tip was 9,000.", "TOTAL 46,000")
     assert not printed_in("It was sent by Peter Hill.", "From: Rick Redfield")
+
+
+def test_the_document_printing_the_rare_word_is_also_read(tmp_path) -> None:
+    from cogdex.config import Settings
+    from cogdex.db.connection import Database
+    from cogdex.memory.semantic import SemanticMemory
+
+    pages = {f"Paper_{n}.txt": f"Nia Cole\npage {n}" for n in range(5)}
+    pages["till.txt"] = "PHARMACY\nPatient: Nia Cole\nLisinopril 10mg"
+    with Database(tmp_path / "m.db", embedding_dim=8) as conn:
+        memory = SemanticMemory(conn, Settings(embedding_dim=8))
+        memory.embed = lambda texts: [[0.2] * 8 for _ in texts]
+        for name, text in pages.items():
+            (tmp_path / name).write_text(text)
+            memory.ingest_file(tmp_path / name)
+        hits = [{"source_path": str(tmp_path / f"Paper_{n}.txt")} for n in range(4)]
+        found = memory.likeliest_documents("What dose of lisinopril does Nia take?", hits)
+        assert found[-1].endswith("till.txt") and len(found) == 4
+        # Every paper has her name, so her name alone picks none.
+        assert len(memory.likeliest_documents("Where is Nia?", hits)) == 3

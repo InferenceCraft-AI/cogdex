@@ -83,6 +83,59 @@ def answer(question: str, documents: dict[str, str]) -> tuple[str, list[str], st
     return f"{holder}'s address in India is **{address}**.", [Path(p).name for p in found], NOTE
 
 
+_US_LAST_LINE = re.compile(r"^(?P<city>[A-Za-z .'-]{2,30}),?\s+(?P<state>[A-Z]{2}),?\s+(?P<zip>\d{5})(?:-\d{4})?\W*$")
+_STREET = re.compile(r"^(?:Address\s*:\s*|8\.\s*)?(?P<street>\d{1,6}\s+[A-Za-z0-9][\w .#'/-]{3,50})$", re.IGNORECASE)
+_WHOLE_QUESTION = re.compile(
+    r"^\W*(?:what(?:['\u2019]?s| is)\s+)?(?P<name>[A-Za-z]{2,})(?:['\u2019]?s)?\s+(?:(?:home|current|full|mailing|street)\s+)?address\W*$"
+    r"|^\W*where do(?:es)?\s+(?P<who>[A-Za-z]{2,})\s+live\W*$",
+    re.IGNORECASE,
+)
+
+
+def _under_name(name: str, text: str) -> dict[tuple[str, str], str]:
+    """US addresses printed under a person's name, as on an envelope or a licence."""
+    lines = [line.strip() for line in text.split("\n")]
+    found = {}
+    for at in range(2, len(lines)):
+        last, street = _US_LAST_LINE.match(lines[at]), _STREET.match(lines[at - 1])
+        if not last or not street:
+            continue
+        # A joint account puts the second name between the first and the street.
+        above = " ".join(lines[max(0, at - 4) : at - 1])
+        if not re.search(rf"\b{re.escape(name)}\b", above, re.IGNORECASE):
+            continue
+        key = street["street"].split()[0], last["zip"]
+        found.setdefault(key, f"{street['street']}, {last['city']}, {last['state']} {last['zip']}")
+    return found
+
+
+def home(question: str, documents: dict[str, str]) -> tuple[str, list[str]] | None:
+    """Where a person's own mail goes, when most of it agrees.
+
+    Asked for an address, the model gave the internet company's return address at the
+    top of the bill.
+    """
+    asked = _WHOLE_QUESTION.match(question)
+    if not asked:
+        return None
+    name = asked["name"] or asked["who"]
+    if name.casefold() in {"the", "my", "our", "your", "his", "her", "their", "you", "email"}:
+        return None
+    seen: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+    for path, text in documents.items():
+        for key, address in _under_name(name, text).items():
+            spelled, paths = seen.setdefault(key, ([], []))
+            spelled.append(address)
+            paths.append(path)
+    ranked = sorted(seen.values(), key=lambda found: len(found[1]), reverse=True)
+    if not ranked or len(ranked[0][1]) < 2 or len(ranked) > 1 and len(ranked[0][1]) <= len(ranked[1][1]):
+        return None
+    spelled, paths = ranked[0]
+    # One scan adds a stray "X" to the street. Most do not.
+    address = max(spelled, key=spelled.count)
+    return f"{name.capitalize()}'s address is **{address}**.", paths
+
+
 def is_not_one(question: str, reply: str) -> bool:
     """True when the reply to an address question holds no street or place.
 

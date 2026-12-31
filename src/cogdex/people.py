@@ -49,6 +49,11 @@ _OWN_DOCUMENT = (
         "driver's licence",
         re.compile(r"driver|licen[cs]e", re.I),
     ),
+    (
+        re.compile(r"\bsocial\s+security\b(?!\s+(?:benefit|income|statement|office|tax|wage))|\bssn\b", re.IGNORECASE),
+        "Social Security number",
+        re.compile(r"social[\W_]*security[\W_]*card|social security number\s*:|(?<![a-z])ssn(?![a-z])", re.IGNORECASE),
+    ),
 )
 
 
@@ -65,6 +70,7 @@ _FILENAME_NOT_A_NAME = frozenset({
     "img", "image", "dsc", "pxl", "screenshot", "copy", "doc", "document", "file", "page", "front", "back",
     "new", "old", "final", "signed", "auto", "car", "home", "bank", "credit", "green", "global", "medicare",
     "cable", "utility", "internet", "phone", "offer", "letter", "hotel", "boarding", "pass", "labs", "lab",
+    "social", "security", "blood", "type",
     "vaccines", "diploma", "jury", "property", "health", "birth", "cert", "certificate", "marriage",
     "naturalization", "uscis", "ead", "pasaporte", "passeport", "reisepass", "licencia", "statements",
 })
@@ -338,7 +344,7 @@ def clarify_whose(question: str, documents: dict[str, str]) -> str | None:
     Household indexes often hold a parent's and a child's passport. \"My\" has no
     person token, so retrieval returns both and the model picks one at random.
     """
-    if not _SELF.search(question) or person_tokens(question):
+    if not _SELF.search(question) or set(person_tokens(question)) - {"social", "security"}:
         return None
     kind = None
     match = None
@@ -535,6 +541,74 @@ def cites_only_other_people(
         and any(_mentions(name, path, text, known - {name}) for name in others)
         for path, text in cited
     )
+
+
+def _stated(answer: str, question: str) -> list[str]:
+    """The value an answer gives: "O positive" in "Mia's blood type is **O positive**."."""
+    text = answer.strip()
+    values = re.findall(r"\*\*([^*\n]{2,60})\*\*", text)
+    if "\n" not in text:
+        # Two characters or more, so the stars of "***-**-2291" stay.
+        plain = re.sub(r"\*\*([^*\n]{2,})\*\*", r"\1", text)
+        last = re.split(r"\s(?:is|was|are)\s(?:an?\s|the\s)?", plain)[-1]
+        # "…, which is today" gives no value.
+        if re.search(r"[A-Z\d]", last):
+            values.append(last)
+    asked = {word.casefold() for word in re.findall(r"\w+", question)} | {"yes", "no"}
+    return [
+        value
+        for found in values
+        if len(value := found.strip(" .,:;")) <= 60
+        and any(word.casefold() not in asked for word in re.findall(r"\w+", value))
+    ]
+
+
+def printed_only_for_others(question: str, answer: str, documents: dict[str, str]) -> bool:
+    """True when the value given is printed, but only in other people's documents.
+
+    Checked against every document, not the ones cited. Asked for Leo's Social
+    Security number, the model gave the "***-**-2291" on Sam's card. A masked number
+    ties to no file, so checks that start from the citation had nothing to look at.
+    """
+    for value in _stated(answer, question):
+        spaced = r"\s+".join(re.escape(part) for part in value.split())
+        printed = re.compile(rf"(?<!\w){spaced}(?!\w)", re.IGNORECASE)
+        files = [Path(path).name for path, text in documents.items() if printed.search(text)]
+        if files and cites_only_other_people(question, files, documents):
+            return True
+    return False
+
+
+_YOURS = re.compile(r"^(?:Your|The)\b(?=[^\n]*\b(?:is|was|expires|are)\b)", re.IGNORECASE)
+_PERSONAL_DETAIL = re.compile(
+    r"\bsocial security\b|\bssn\b|\bblood (?:type|group)\b|\bpassport\b|\bvisa\b|"
+    r"\blicen[cs]e\b|\bbirth\w*\b|\bprescription\b",
+    re.IGNORECASE,
+)
+_HOLDER = r"Full name|Given names?|(?:Legal )?Name|Patient"
+
+
+def name_whose_it_is(
+    question: str, answer: str, citations: list[str], documents: dict[str, str]
+) -> str:
+    """Say "Mia's Social Security number is…", not "Your…", when it is read off Mia's card.
+
+    Cogdex does not know which of the people on file is asking.
+    """
+    if (
+        not _SELF.search(question)
+        or not _PERSONAL_DETAIL.search(question)
+        or is_relation_question(question)
+        or set(person_tokens(question)) & _people_on_file(documents)
+    ):
+        return answer
+    holders = set()
+    for path, text in documents.items():
+        if Path(path).name in citations:
+            name = re.findall(r"[^\W\d_]{2,}", _labeled_field(text, _HOLDER) or "")
+            holders.add(name[0].capitalize() if name else "")
+    holder = holders.pop() if len(holders) == 1 else ""
+    return _YOURS.sub(f"{holder}'s", answer, count=1) if holder else answer
 
 
 _ID_DETAIL = re.compile(r"\b(?:number|no|expir\w*|valid|born|birthday|birth|dob|ssn)\b", re.IGNORECASE)

@@ -1,5 +1,6 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { keepMasks } from "../masks";
 
 // Raw HTML in answers is not rendered (react-markdown's default): answers quote
 // document text, and a document must not be able to inject markup into the app.
@@ -39,7 +40,7 @@ export function Markdown({ text }: { text: string }) {
   return (
     <div className="flex flex-col gap-3 text-base text-on-surface">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
+        {keepMasks(text)}
       </ReactMarkdown>
     </div>
   );

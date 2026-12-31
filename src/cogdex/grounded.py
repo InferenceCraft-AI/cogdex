@@ -31,6 +31,8 @@ _COMMON = {
     *(calendar.month_abbr[i].casefold() for i in range(1, 13)),
     *(day.casefold() for day in calendar.day_name),
     "yes", "not", "usd", "the",
+    # "Employer Identification Number (EIN)" for a printed "EIN".
+    "identification",
     # Labels the model puts in a table's first column.
     "start", "end", "total", "status", "type", "name", "number", "amount", "date", "item",
     "until", "from", "valid", "expires", "expiry", "issued", "holder", "person", "document",

@@ -89,7 +89,8 @@ def _split(question: str, known: set[str]) -> tuple[set[str], set[str], set[str]
     for word in re.findall(r"[^\W_]+(?:['\u2019-][^\W_]+)*", _ASKS_ANY_NUMBER.sub(" ", question)):
         plain = re.sub(r"['\u2019]s?$", "", word).casefold()
         name = next((form for form in (plain, plain.removesuffix("s")) if form in known), None)
-        if name:
+        # "Gas_Bill_Nov" makes "gas" look like a name, and the company is Texas Gas Service.
+        if name and not (plain in _SERVICE and plain == word.casefold()):
             people.add(name)
         elif plain in _SERVICE:
             service.add(plain)
@@ -138,8 +139,25 @@ def _bills_of(
         if not Path(path).stem.upper().endswith("INDEX")
         and _is_from(company, path, text)
     }
+    sent = _with_the_name(question, company, documents) or sent
+    # "Sam's car loan" with a file called "Loan.txt": a car insurance card is not the loan.
+    kind = service & known
+    if kind and not any(_has(f"{re.sub(r'[\W_]+', ' ', Path(path).stem)}\n{text}", word) for path, text in sent.items() for word in kind):
+        return None
     bills = {p: text for p, text in sent.items() if all(_names(text, name, documents) for name in people)}
     return people, service, sent, bills
+
+
+def _with_the_name(question: str, company: set[str], documents: dict[str, str]) -> dict[str, str]:
+    """The bills headed "Texas Gas Service" when the question has those words in a row."""
+    asked = " ".join(re.findall(r"\w+", question.casefold()))
+    headed = {}
+    for path, text in documents.items():
+        for line in [line for line in text.splitlines() if line.strip()][:6]:
+            words = re.findall(r"\w+", line.casefold())
+            if len(words) > 1 and company & set(words) and f" {' '.join(words)} " in f" {asked} ":
+                headed[path] = text
+    return headed
 
 
 def _of_the_service(values: dict[str, str], bills: dict[str, str], service: set[str]) -> dict[str, str]:

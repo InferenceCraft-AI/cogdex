@@ -407,8 +407,11 @@ _TIME = re.compile(r"\b\d{1,2}:\d{2}\s?(?:[AP]\.?M\.?)?", re.IGNORECASE)
 
 
 def _values(text: str) -> set[str]:
-    """Dates (as ISO), dollar amounts, and phone numbers in ``text``, normalized."""
+    """Dates (as ISO), dollar amounts, rates and phone numbers in ``text``, normalized."""
     found = {when.isoformat() for when in dates_in(text)}
+    # Visas run them together: "18JUN2026".
+    found |= {when.isoformat() for _, when in expiry._compact_dates(text)}
+    found |= set(re.findall(r"(?<![\d.])\d{1,3}(?:\.\d+)?%", text))
     found |= {"$" + amount.replace(",", "").removesuffix(".00") for amount in _MONEY.findall(text)}
     found |= set(_PHONE.findall(text))
     found |= {re.match(r"\d{1,2}:\d{2}", t)[0] for t in _TIME.findall(text)}
@@ -1069,9 +1072,23 @@ class Agent:
         )
         if labelled_reply:
             reply, paths = labelled_reply
+            reply = people.name_whose_it_is(
+                prompt_question, reply, [Path(path).name for path in paths], documents
+            )
             return {
                 "question": question,
                 "answer": f"{reply}\n\n{note}" if note else reply,
+                "citations": [Path(path).name for path in paths],
+                "sources": self.semantic.chunks_for(paths),
+                "facts_used": [],
+            }
+
+        lives = addresses.home(prompt_question, documents)
+        if lives:
+            reply, paths = lives
+            return {
+                "question": question,
+                "answer": reply,
                 "citations": [Path(path).name for path in paths],
                 "sources": self.semantic.chunks_for(paths),
                 "facts_used": [],
@@ -1237,6 +1254,23 @@ class Agent:
                 chunks = self.semantic.chunks_for(
                     [path for path in documents if Path(path).name in citations]
                 )
+        if (
+            answered
+            and answer != NOT_FOUND_REPLY
+            and citations != [MEMORY_CITATION]
+            and (
+                people.printed_only_for_others(prompt_question, answer, documents)
+                or birthdays.is_another_date(prompt_question, answer, documents)
+            )
+        ):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+            answered = False
+        if answered and answer != NOT_FOUND_REPLY:
+            today = datetime.now().astimezone().date()
+            answer = (
+                expiry.in_date_or_not(prompt_question, answer, documents, citations, today) or answer
+            )
+            answer = people.name_whose_it_is(prompt_question, answer, citations, documents)
         if (
             answered
             and answer != NOT_FOUND_REPLY
@@ -1473,6 +1507,9 @@ class Agent:
         wanted = insurance.requested_kinds(text)
         note = None
         if not wanted:
+            named = insurance.only_document_named(text, whole)
+            if named:
+                return None, self.semantic.chunks_for([named]), None
             if len(found) > 1:
                 return insurance.clarify(found), None, None
             if not found:
@@ -1501,6 +1538,7 @@ def expand_abbreviations(text: str) -> str:
     """Spell out "DL", which retrieval and the model otherwise treat as two letters."""
     text = insurance.name_the_number(text)
     text = _DL.sub("driver's licence", text)
+    text = re.sub(r"\bktn\b", "Known Traveler Number", text, flags=re.IGNORECASE)
     # "What's Maya's DL?" is asking for its number.
     return _BARE_LICENCE.sub(r"\g<0> number", text)
 

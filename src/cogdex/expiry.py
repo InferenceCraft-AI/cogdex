@@ -93,6 +93,34 @@ def _first_date(window: str, order: str) -> date | None:
     return min(candidates)[1] if candidates else None
 
 
+_LABEL_ALONE = re.compile(r"\s*(?:policy\s+)?(?:expiration|expiry)\s+date\s*", re.IGNORECASE)
+
+
+def _dates_above_their_label(text: str, order: str) -> list[date]:
+    """Expiry dates printed over the label, as on a car insurance card.
+
+    "July 24, 2026 / Effective Date / January 24, 2027 / Expiration Date". Another
+    label has to be set out the same way, or the date above could be anything.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+    def only_a_date(at: int) -> date | None:
+        if not 0 <= at < len(lines) or len(lines[at]) > 20:
+            return None
+        spans = [(start, end) for start, end, _ in _scan(lines[at])]
+        return _first_date(lines[at], order) if spans == [(0, len(lines[at]))] else None
+
+    return [
+        when
+        for at, line in enumerate(lines)
+        if _LABEL_ALONE.fullmatch(line)
+        and (when := only_a_date(at - 1))
+        and not only_a_date(at + 1)
+        and re.fullmatch(r"(?:effective|issue|start)\s+date", lines[at - 2], re.IGNORECASE)
+        and only_a_date(at - 3)
+    ]
+
+
 def expiry_date(text: str) -> date | None:
     """The date a document expires, or None if it states none."""
     mrz = _MRZ_EXPIRY.search(text)
@@ -110,6 +138,8 @@ def expiry_date(text: str) -> date | None:
         when = _first_date(text[m.end() : m.end() + _WINDOW], order)
         if when:
             found.append(when)
+    if not found:
+        found = _dates_above_their_label(text, order)
     if not found:
         return None
     # A document repeats its expiry (printed field, stub, tear-off); an unrelated
@@ -202,6 +232,25 @@ def _window(question: str, today: date) -> tuple[date | None, str]:
     return end, f"in the next {amount} {plural}" if amount != 1 else f"in the next {unit}"
 
 
+_IN_MONTH = re.compile(
+    rf"\b(?:in|during)\s+(?:(?P<month>{'|'.join(calendar.month_name[1:])})\s+)?(?P<year>20\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def _month_or_year(question: str) -> tuple[date, date, str] | None:
+    """The first and last day of "in January 2027" or "in 2027", and how to say it."""
+    asked = _IN_MONTH.search(question)
+    if not asked:
+        return None
+    year = int(asked["year"])
+    if not asked["month"]:
+        return date(year, 1, 1), date(year, 12, 31), f"in {year}"
+    month = [name.casefold() for name in calendar.month_name].index(asked["month"].casefold())
+    last = calendar.monthrange(year, month)[1]
+    return date(year, month, 1), date(year, month, last), f"in {calendar.month_name[month]} {year}"
+
+
 def _time_left(days: int) -> str:
     if days < 0:
         return "Expired"
@@ -231,7 +280,14 @@ def answer(question: str, documents: dict[str, str], today: date) -> tuple[str, 
         return "I couldn't find an expiry date in your indexed documents.", []
     wants_expired = bool(re.search(r"\b(?:has|have|already)\b[^?]*\bexpired\b", question, re.IGNORECASE))
     end, span = _window(question, today)
-    if wants_expired:
+    during = _month_or_year(question)
+    if during:
+        first, last, when = during
+        chosen = [e for e in found if first <= e.expires_on <= last]
+        if not chosen:
+            return f"I didn't find an expiry date {when} in your documents.", []
+        lead = f"{_count(len(chosen))} of your documents {'has' if len(chosen) == 1 else 'have'} an expiry date {when}:"
+    elif wants_expired:
         chosen = [e for e in found if e.days_left(today) < 0]
         lead = (
             f"{_count(len(chosen))} of your documents {'has' if len(chosen) == 1 else 'have'} expired:"
@@ -305,6 +361,47 @@ def unlabelled_policy_end(text: str) -> date | None:
     if expiry_date(text) or not insurance.classify(text):
         return None
     return _policy_term_end(text)
+
+
+_ASKS_IF_EXPIRED = re.compile(
+    r"^\W*(?:is|has|did|are|was)\b[^?]*\b(?P<state>expired|valid|current|active|run out|good)"
+    r"(?:\s+(?:yet|now|today|already|still|right now))?\W*$",
+    re.IGNORECASE,
+)
+
+
+def in_date_or_not(
+    question: str, answer: str, documents: dict[str, str], citations: list[str], today: date
+) -> str | None:
+    """The reply to "Is Leo's passport expired?", worked out from the date in ``answer``.
+
+    The model had the right date and wrote "not expired. It expires on December 26,
+    which is today" on December 31. None unless the answer gives the end date of a
+    document it cites.
+    """
+    asks = _ASKS_IF_EXPIRED.match(question)
+    if not asks:
+        return None
+    order = date_order(answer)
+    given = {_settle(resolved, order).primary for _, _, resolved in _scan(answer)}
+    ends = {
+        when
+        for path, text in documents.items()
+        if Path(path).name in citations and (when := expiry_date(text)) and when in given
+    }
+    if len(ends) != 1:
+        return None
+    when = ends.pop()
+    days = (when - today).days
+    is_so = (days < 0) == (asks["state"].lower() in ("expired", "run out"))
+    if days < 0:
+        ago = f"{-days} day{'s' if days != -1 else ''} ago"
+        said = f"It expired on **{when:%-d %B %Y}**" + (f", {ago}." if days > -45 else ".")
+    elif days == 0:
+        said = f"It expires today, **{when:%-d %B %Y}**."
+    else:
+        said = f"It expires on **{when:%-d %B %Y}**."
+    return f"{'Yes' if is_so else 'No'}. {said}"
 
 
 def _count(n: int) -> str:

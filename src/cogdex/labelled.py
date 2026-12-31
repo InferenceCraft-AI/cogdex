@@ -36,6 +36,9 @@ _SAME = [
     (r"\bi-?\s?797[a-c]?\b", " i797 "),
     (r"\bh-?\s?1b\b", " h1b "),
     (r"\bw-?\s?2\b", " w2 "),
+    # Glasses prescriptions print the Latin: oculus dexter, oculus sinister.
+    (r"\bright\s+eye\b|\bod\b", " od "),
+    (r"\bleft\s+eye\b|\bos\b", " os "),
     (r"\bautomobile\b|\bauto\b", " car "),
     (r"\bhomeowners?\b", " home "),
     (r"\brenter'?s\b", " renters "),
@@ -214,6 +217,8 @@ def _fits(question: str, value: str) -> bool:
 
 def _say(label: str) -> str:
     """The label as it reads inside a sentence: "VIN" stays, "Policy Number" does not."""
+    if label in ("OD", "OS"):
+        return f"{'right' if label == 'OD' else 'left'} eye ({label})"
     return " ".join(
         word if (word.isupper() and len(word) <= 4) or re.search(r"\d", word) else word.lower()
         for word in label.split()
@@ -228,6 +233,37 @@ def _confirmed(page: Reading, label: str, saved: dict[tuple[str, str], str]) -> 
         if path == page.path and (predicate == detail or predicate.endswith(f" {detail}")):
             return value
     return None
+
+
+def _beside_name(
+    names: set[str], wanted: frozenset[str], documents: dict[str, str]
+) -> tuple[str, list[str]] | None:
+    """"Sam Rivera: A negative" on a page headed "Family blood types".
+
+    There the label is the person and the heading is what was asked. The model took the
+    value from another person's card.
+    """
+    topic = wanted - {"number", "name", "type", "code"}
+    if len(names) != 1 or not topic:
+        return None
+    name = next(iter(names))
+    found: dict[str, tuple[str, str, list[str]]] = {}
+    for path, text in documents.items():
+        page = read(path, text)
+        if page is None or not topic <= page.title:
+            continue
+        rows = _pairs(text)
+        # One name with a value could be a signature. A list has several.
+        people = [label for label, value in rows if re.fullmatch(r"(?:[A-Z][\w'\u2019.-]*\s?){2,4}", label)]
+        if len(people) < 2:
+            continue
+        for label, value in rows:
+            if label in people and label.split()[0].casefold() == name and len(value) <= 40:
+                found.setdefault(value.casefold(), (label, value, []))[2].append(path)
+    if len(found) != 1:
+        return None
+    holder, value, paths = next(iter(found.values()))
+    return f"{holder}: **{value}**.", paths
 
 
 def answer(
@@ -262,6 +298,10 @@ def answer(
     if not wanted or len(names) > 1:
         return None
 
+    listed = _beside_name(names, wanted, documents)
+    if listed:
+        return listed
+
     best = 0
     hits: list[tuple[Reading, str, str]] = []
     for path, text in documents.items():
@@ -269,7 +309,12 @@ def answer(
         if page is None or (names and not names <= page.holders):
             continue
         for words, label, value, _ in page.values:
-            if not words <= wanted or not (wanted - words) <= page.title:
+            left = wanted - words
+            # "Policy: HR-33019" is the policy number.
+            if "number" in left and re.fullmatch(r"(?=(?:\S*\d){3})[A-Z\d][A-Z\d-]*", value):
+                left -= {"number"}
+                label = f"{label} number"
+            if not words <= wanted or not left <= page.title:
                 continue
             # "Number  4" beside "Leo's visa number": the label has to say which.
             if words <= _VAGUE and not (wanted - words):

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from cogdex.dates import dates_in
+from cogdex.dates import dates_in, plausible_dates
 from cogdex.expiry import _display_name
 from cogdex.memory.semantic import _labeled_field
 from cogdex.people import _FILENAME_NOT_A_NAME
@@ -234,3 +234,29 @@ def _pretty(name: str) -> str:
 def _count(n: int) -> str:
     words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
     return words[n] if n < len(words) else str(n)
+
+
+_ASKS_A_BIRTHDAY = re.compile(r"\bbirth\s*da(?:y|te)\b|\bdate of birth\b|\bdob\b|\bwhen (?:was|were)\b.*\bborn\b", re.IGNORECASE)
+_BIRTH = re.compile(r"birth|born|\bdob\b|naiss|nacim|geburt|naci", re.IGNORECASE)
+
+
+def is_another_date(question: str, answer: str, documents: dict[str, str]) -> bool:
+    """True when the birthday given is printed only beside some other label.
+
+    "Registered: 03 Mar 2022" on a dog's microchip form was given as its birthday.
+    """
+    given = set(plausible_dates(answer)) - set(plausible_dates(question))
+    if not _ASKS_A_BIRTHDAY.search(question) or len(given) != 1:
+        return False
+    labelled = False
+    for text in documents.values():
+        lines = [line for line in text.splitlines() if line.strip()]
+        for at, line in enumerate(lines):
+            if not given & set(plausible_dates(line)):
+                continue
+            if _BIRTH.search(" ".join(lines[max(0, at - 3) : at + 1])):
+                return False
+            if not re.match(r"\s*[^\W\d_][^:]{2,40}:\s*\S", line):
+                return False
+            labelled = True
+    return labelled

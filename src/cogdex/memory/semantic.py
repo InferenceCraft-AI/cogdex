@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -143,6 +144,9 @@ _ID_DOCUMENT = re.compile(
     r"passport|driver'?s?[\s_-]*licen[cs]e|\bvisa\b|birth[\s_-]*certificate|certificate of birth",
     re.IGNORECASE,
 )
+
+
+_CARD_STATEMENT = re.compile(r"\bcard ending\b|\bminimum payment\b|\bpayment due\b", re.IGNORECASE)
 
 
 # "Insured: MAYA E RIVERA, SAM RIVERA", or the names on the line below the label.
@@ -312,12 +316,23 @@ def _chunk_key(chunk: dict) -> tuple:
     return (chunk.get("source_path"), chunk.get("chunk_index"), chunk.get("rowid"))
 
 
+# How a document says it. Only for picking one more document to read.
+_NEAR_WORDS = {
+    "married": ("marriage",), "marry": ("marriage",), "wedding": ("marriage",),
+    "parents": ("mother", "father"), "ssn": ("social", "security"),
+}
+
+
 def _word_in_text(word: str, text: str) -> bool:
     """True when ``text`` contains ``word``, or the stem a 6-letter word searches by."""
     if re.search(rf"\b{re.escape(word)}\b", text):
         return True
     # "issued" is searched as issu*, which is how "Date of issue" is indexed.
     return len(word) >= 6 and re.search(rf"\b{re.escape(word[:5])}", text) is not None
+
+
+# An insurance card prints "GRP: 868580", or "Grp#".
+_SHORTENED = {"group": r"gr(?:ou)?ps?"}
 
 
 def wrong_field_number(query: str, answer: str, chunks: list[dict]) -> bool:
@@ -349,7 +364,7 @@ def wrong_field_number(query: str, answer: str, chunks: list[dict]) -> bool:
             if not found:
                 continue
             lower = window.lower()
-            if all(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels):
+            if all(re.search(rf"\b{_SHORTENED.get(label, re.escape(label))}\b", lower) for label in labels):
                 return False
             if re.search(r"\b(number|no)\b|\bno\.", lower):
                 competing = True
@@ -1003,7 +1018,28 @@ class SemanticMemory:
         by_name = sorted((p for p in scores if scores[p] >= 0.5), key=lambda p: (-scores[p], p))
         by_text = [hit["source_path"] for hit in hits if hit.get("source_path")]
         first = by_name[:1] + by_text[:1] + by_name[1:2] + by_text
-        return list(dict.fromkeys(first))[:limit]
+        chosen = list(dict.fromkeys(first))[:limit]
+        # One more: vectors passed over the receipt that prints "Lisinopril 10mg".
+        return list(dict.fromkeys([*chosen, *self._by_rare_words(words)]))
+
+    def _by_rare_words(self, words: set[str]) -> list[str]:
+        """The one document that prints most of the question's uncommon words, if any does."""
+        words = words | {near for word in words for near in _NEAR_WORDS.get(word, ())}
+        texts = self.document_texts()
+        holding: dict[str, set[str]] = {}
+        for path, text in texts.items():
+            printed = set(re.findall(r"[^\W\d_]{3,}", f"{' '.join(_name_words(path))} {text}".lower()))
+            for word in words & printed:
+                holding.setdefault(word, set()).add(path)
+        scores: dict[str, float] = {}
+        for paths in holding.values():
+            for path in paths:
+                scores[path] = scores.get(path, 0) + math.log(1 + len(texts) / len(paths))
+        ranked = sorted(scores, key=lambda path: (-scores[path], path))
+        # A tie says the words do not settle which document it is.
+        if not ranked or len(ranked) > 1 and scores[ranked[0]] == scores[ranked[1]]:
+            return []
+        return ranked[:1]
 
     def best_passages(self, query: str, source: str, limit: int = 8) -> list[dict]:
         """One document's passages for ``query``, in reading order; all of a short one."""
@@ -1036,6 +1072,9 @@ class SemanticMemory:
         for source, parts in by_file.items():
             text = "\n".join(part["content"] for part in parts)
             if not _ID_DOCUMENT.search(f"{Path(source).name}\n{text}"):
+                continue
+            # A Visa card's statement is not a visa.
+            if _CARD_STATEMENT.search(text) and not _ID_DOCUMENT.search(re.sub(r"\bvisa\b", "", f"{Path(source).name}\n{text}", flags=re.IGNORECASE)):
                 continue
             # A car insurance card says to swap driver's license details after a crash.
             if not _ASKS_FOR_ID.search(query) and _is_policy_holder(text, tokens):
