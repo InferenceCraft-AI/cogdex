@@ -14,7 +14,7 @@ from cogdex import grounded
 
 _LEANS = re.compile(
     r"\b(?:it|its|he|she|him|his|hers?|they|them|their|theirs|that|this|those|these|there|one|ones|same|"
-    r"again|also|too|instead|else|other|others|another|previous|earlier|above|both|then)\b"
+    r"again|also|too|instead|else|other|others|another|previous(?!\s+(?:amount|balance|bill|payment|charges?|statement|employer|address))|earlier|above|both|then)\b"
     r"|^\W*(?:and|or|but|so|what about|how about|ok|okay|yes|no)\b",
     re.IGNORECASE,
 )

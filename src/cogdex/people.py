@@ -577,6 +577,36 @@ def _stated(answer: str, question: str) -> list[str]:
     ]
 
 
+_MONEY = re.compile(r"\$[ \t]?(\d[\d,]*(?:\.\d{2})?)(?![\d,]*\d)")
+
+
+def somebody_elses_amount(question: str, answer: str, documents: dict[str, str]) -> bool:
+    """Leo's "$25,000" given as Omar's coverage: Omar's own policy prints no such amount.
+
+    An amount on a page that names nobody, such as a bill, is not refused.
+    """
+    if is_relation_question(question):
+        return False
+    known = named_on_a_page(documents)
+    asked = {token.casefold() for token in person_tokens(question)} & known
+    given = {amount.replace(",", "").removesuffix(".00") for amount in _MONEY.findall(answer)}
+    if len(asked) != 1 or not given:
+        return False
+    name = next(iter(asked))
+    others = known - asked
+    held_by_others = False
+    for path, text in documents.items():
+        printed = {
+            amount.replace(",", "").removesuffix(".00") for amount in re.findall(r"\d[\d,]*(?:\.\d{2})?", text)
+        }
+        if not given & printed:
+            continue
+        if _mentions(name, path, text, others) or not any(_mentions(n, path, text, known - {n}) for n in others):
+            return False
+        held_by_others = True
+    return held_by_others
+
+
 def printed_only_for_others(question: str, answer: str, documents: dict[str, str]) -> bool:
     """True when the value given is printed, but only in other people's documents.
 

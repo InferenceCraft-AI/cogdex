@@ -1074,7 +1074,7 @@ class Agent:
                 "facts_used": [],
             }
 
-        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits, readout.password):
+        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits, readout.password, readout.coverage, readout.previous_amount):
             laid_out = reader(prompt_question, documents)
             if laid_out:
                 reply, paths = laid_out
@@ -1327,6 +1327,7 @@ class Agent:
             and citations != [MEMORY_CITATION]
             and (
                 people.printed_only_for_others(prompt_question, answer, documents)
+                or people.somebody_elses_amount(prompt_question, answer, documents)
                 or birthdays.is_another_date(prompt_question, answer, documents)
             )
         ):

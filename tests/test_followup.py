@@ -136,3 +136,35 @@ def test_half_a_printed_id_is_finished() -> None:
     assert grounded.finish_numbers("how much is it", "W1234", page) == "W1234"
     # Printed on its own as well, so which is whole is not settled.
     assert grounded.finish_numbers("member id", "W1234", page + "\nW1234") == "W1234"
+
+
+_POLICIES = {
+    "/d/Renters_Insurance.pdf": "FERN RENTERS\nPolicyholder: Omar Cole\nPremium $140.10\n"
+    "SECTION I: C. Personal Property $18,000 74.95\nD. Loss of Use $8,000 Included",
+    "/d/Renters_Insurance_Nia.txt": "HARBOR RENTERS\nInsured: Nia Cole\nPersonal property: $26,000",
+    "/d/Water_Bill.txt": "FERNWAY WATER\nPrevious Amount Due $90.10\nPayments Received -$90.10\nTotal Amount Due $88.20",
+}
+
+
+def test_coverage_is_the_limit_on_that_persons_policy() -> None:
+    reply = readout.coverage("How much personal property coverage does Omar have?", _POLICIES)
+    assert reply == ("The personal property coverage is **$18,000**.", ["/d/Renters_Insurance.pdf"])
+    assert "$26,000" in readout.coverage("What is Nia's personal property coverage?", _POLICIES)[0]
+    # Two policies and no name, so which is meant is not settled.
+    assert readout.coverage("How much personal property coverage do I have?", _POLICIES) is None
+
+
+def test_the_previous_amount_is_not_the_one_due_now() -> None:
+    asked = "What was the previous amount due on the Fernway bill?"
+    assert "$90.10" in readout.previous_amount(asked, _POLICIES)[0]
+    assert followup.stands_alone(asked, KNOWN)
+    assert not followup.stands_alone("What was the previous one for Nia?", KNOWN)
+
+
+def test_an_amount_from_somebody_elses_policy_is_refused() -> None:
+    from cogdex import people
+
+    asked = "How much personal property coverage does Omar have?"
+    assert people.somebody_elses_amount(asked, "Omar Cole has $26,000 in personal property coverage.", _POLICIES)
+    assert not people.somebody_elses_amount(asked, "Omar Cole has $18,000.00 in coverage.", _POLICIES)
+    assert not people.somebody_elses_amount("How much is Omar's water bill?", "It is $88.20.", _POLICIES)

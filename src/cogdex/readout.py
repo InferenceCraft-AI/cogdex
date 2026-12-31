@@ -128,6 +128,51 @@ def phone(question: str, documents: dict[str, str]) -> Found | None:
     return f"{asked['name'].capitalize()}'s phone number is **{number}**.", list(dict.fromkeys(paths))
 
 
+_AMOUNT = r"\$[ \t]?(\d[\d,]*(?:\.\d{2})?)(?![\d,.]*\d)"
+_ASKS_COVERAGE = re.compile(
+    r"^\W*(?:how much|what(?:['\u2019]?s| is| are)?)\s+(?:is\s+)?(?:the\s+)?(?:(?P<whose>[^\W\d_]+)['\u2019]s\s+)?"
+    r"(?P<what>[^\W\d_]+(?:\s+[^\W\d_]+){0,3}?)\s+(?:coverage|limit)\b(?P<rest>[^?]*)\W*$",
+    re.IGNORECASE,
+)
+
+
+def _the_amount(label: str, about: str, documents: dict[str, str]) -> tuple[str, str] | None:
+    """The first amount after a printed label, when one document has it and it is the same throughout."""
+    row = re.compile(rf"^[^\n$\d]*\b{label}\b[ \t]*:?[ \t]*{_AMOUNT}", re.IGNORECASE | re.MULTILINE)
+    pages = _about(about, documents, row)
+    if len(pages) != 1:
+        return None
+    amounts = set(row.findall(documents[pages[0]]))
+    return (next(iter(amounts)), pages[0]) if len(amounts) == 1 else None
+
+
+def coverage(question: str, documents: dict[str, str]) -> Found | None:
+    """"C. Personal Property $20,000 74.95" is the limit and then its price. The model gave the price of the policy."""
+    asks = _ASKS_COVERAGE.search(question)
+    if not asks or re.search(r"\b(?:cost|premium|price|pay|deductible)\b", question, re.IGNORECASE):
+        return None
+    label = r"[ \t]+".join(map(re.escape, asks["what"].split()))
+    found = _the_amount(label, f"{asks['whose'] or ''} {asks['rest']}", documents)
+    if not found:
+        return None
+    return f"The {asks['what'].casefold()} coverage is **${found[0]}**.", [found[1]]
+
+
+_ASKS_PREVIOUS = re.compile(r"\bprevious\s+(?P<what>amount due|balance|amount)\b", re.IGNORECASE)
+
+
+def previous_amount(question: str, documents: dict[str, str]) -> Found | None:
+    """"Previous Amount Due $90" is printed near the amount due now, and the two get mixed up."""
+    asks = _ASKS_PREVIOUS.search(question)
+    if not asks:
+        return None
+    label = r"[ \t]+".join(["previous", *asks["what"].split()])
+    found = _the_amount(label, _ASKS_PREVIOUS.sub(" ", question), documents)
+    if not found:
+        return None
+    return f"The previous {asks['what'].casefold()} was **${found[0]}**.", [found[1]]
+
+
 _ASKS_PASSWORD = re.compile(r"\bpass(?:word|code)\b", re.IGNORECASE)
 _WHERE_KEPT = re.compile(r"^[ \t]*((?:[\w-]+ ){0,2}pass(?:word|code) (?:location|hint))[ \t]*:[ \t]*(\S[^\n]{2,80})$", re.IGNORECASE | re.MULTILINE)
 
