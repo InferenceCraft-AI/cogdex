@@ -35,8 +35,16 @@ APPROVAL_NOTE = (
 )
 
 
+# Visa the bank card.
+_CARD_PAYMENT = re.compile(
+    r"\b(?:bank|credit|debit|balance|payment|minimum|statement|owe|charged?|spend|spent)\b", re.IGNORECASE
+)
+
+
 def asked_kind(question: str) -> str | None:
     """The one identity document a question is about, or None if none or several."""
+    if _CARD_PAYMENT.search(question):
+        return None
     kinds = [kind for kind, pattern in _KINDS.items() if pattern.search(question)]
     return kinds[0] if len(kinds) == 1 else None
 
@@ -63,6 +71,8 @@ def _dates_beside(kind: str, text: str) -> set[date]:
     found: set[date] = set()
     for word in _KINDS[kind].finditer(text):
         after = text[word.end() : word.end() + 80].split("\n\n")[0]
+        # A visa prints "Passport Number" and, three fields on, its own "Issue Date".
+        after = "\n".join(after.split("\n")[:4])
         when = _DATE_WORD.search(after)
         if when and not _NOT_ITS_DATE.search(after[: when.start()]):
             found |= set(sorted(_dates(after[when.end() : when.end() + 30]))[:2])
@@ -82,6 +92,27 @@ def _owned(question: str, documents: dict[str, str]) -> dict[str, str]:
         for path, text in documents.items()
         if (people._document_holder(path, text) or "").casefold() in asked
     }
+
+
+_ASKS_ISSUE = re.compile(r"\bissu\w*\b", re.IGNORECASE)
+
+
+def _issue_date(text: str) -> date | None:
+    """The printed date that starts a passport's five or ten years, whatever its label.
+
+    OCR of the Indian page gives "Data of lasue" and the date two lines away.
+    """
+    ends = expiry_date(text)
+    if not ends:
+        return None
+    starts = {
+        when
+        for when in _dates(text)
+        if ends.year - when.year in (5, 10)
+        and (when.month, when.day) != (2, 29)
+        and 0 <= (when.replace(year=ends.year) - ends).days <= 1
+    }
+    return starts.pop() if len(starts) == 1 else None
 
 
 def check(
@@ -144,6 +175,15 @@ def check(
             return (
                 f"{holder}'s {_NOUNS[kind]} expires on **{when:%-d %B %Y}**.",
                 [Path(path).name for path in ends],
+                None,
+            )
+    if kind == "passport" and _ASKS_ISSUE.search(question) and not asks_expiry:
+        starts = {path: when for path, text in own.items() if (when := _issue_date(text))}
+        if len(set(starts.values())) == 1:
+            holder = people._document_holder(*next(iter(own.items())))
+            return (
+                f"{holder}'s passport was issued on **{next(iter(starts.values())):%-d %B %Y}**.",
+                [Path(path).name for path in starts],
                 None,
             )
     approvals = [

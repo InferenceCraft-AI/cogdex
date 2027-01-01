@@ -46,9 +46,9 @@ from cogdex.api_models import (
     ReviewModel,
     ReviewsResponse,
     SetupStatus,
-    SourceChunk,
     SkippedFile,
     SkippedFilesResponse,
+    SourceChunk,
     SyncEvent,
     SyncEventsResponse,
     SyncFolderRequest,
@@ -60,6 +60,7 @@ from cogdex.db.connection import Database, connect, scrub, scrub_if_pending
 from cogdex.erase import clear_logs, forget_documents, forget_everything
 from cogdex.expiry import find_expiries
 from cogdex.extract import KIND_LABELS, ExtractedField
+from cogdex.inference import progress
 from cogdex.inference.ollama import OllamaClient, OllamaError
 from cogdex.inference.runtime import (
     engine_installed,
@@ -67,9 +68,11 @@ from cogdex.inference.runtime import (
     ensure_models,
     friendly_engine_error,
     install_engine,
+    port_taken,
     status_message,
     stop_engine,
 )
+from cogdex.keepalive import KeepAlive
 from cogdex.memory.chat_log import ChatLog
 from cogdex.memory.episodic import EpisodicMemory, Fact
 from cogdex.memory.semantic import SemanticMemory
@@ -84,18 +87,18 @@ from cogdex.review import (
     pending_under,
 )
 from cogdex.sync.worker import (
-    SyncPaused,
     FolderWatcher,
+    SyncPaused,
     current_sync_dir,
     latest_event_id,
     recent_events,
+    reread_all,
+    resume_sync,
+    save_sync_dir,
     skip_reason,
     skipped_files,
     sync_dir_missing,
     sync_paused,
-    reread_all,
-    resume_sync,
-    save_sync_dir,
 )
 
 settings = get_settings()
@@ -165,6 +168,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+# Added before CORS, so that a reply kept open still carries the CORS headers.
+app.add_middleware(KeepAlive)
 
 # Tauri (and Vite) load from a different origin than the API. Localhost-only
 # clients with a bearer token; this does not open the API to the public internet.
@@ -592,6 +598,7 @@ def setup_status(conn: sqlite3.Connection = Depends(get_conn)) -> SetupStatus:
             models_ready=models_ready,
         ),
         install_url=None,
+        download=progress.snapshot(),
     )
 
 
@@ -611,7 +618,12 @@ def setup_prepare() -> PrepareResponse:
             engine_installed=engine_installed(settings),
             engine_running=False,
             models_ready=False,
-            message="Cogdex couldn’t start its assistant. Quit Cogdex and open it again.",
+            message=(
+                "Another app on this Mac is in the way of Cogdex’s assistant. "
+                "Restart your Mac, then open Cogdex first."
+                if port_taken(settings)
+                else "Cogdex couldn’t start its assistant. Quit Cogdex and open it again."
+            ),
         )
 
     try:

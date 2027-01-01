@@ -1151,3 +1151,54 @@ def test_a_typed_in_detail_is_still_from_saved_details(tmp_path, monkeypatch) ->
     agent.episodic.remember(Fact("Leo Rivera", "locker number", "4471"))
     result = agent.ask("whats Leo's locker number?")
     assert "4471" in result["answer"] and result["citations"] == ["Saved memory"]
+
+
+SHARED_CARD = """Texas Liability Insurance Card
+Lone Prairie Mutual Automobile Insurance Company
+1234567-LPM-01
+Policy Number
+Insured: MAYA E RIVERA, SAM RIVERA
+Address: 12 EXAMPLE LN
+After an accident, write down the other driver's license and plate numbers."""
+
+
+def _shared_card(tmp_path):
+    agent = _agent(tmp_path, [])
+    pages = {"Lone Prairie.pdf": SHARED_CARD, **{f"{n}_Notes.txt": f"Name: {n} Rivera" for n in ("Maya", "Sam", "Leo")}}
+    for name, text in pages.items():
+        row = agent.semantic.conn.execute(
+            "INSERT INTO chunks (embedding, content, source_path, chunk_index, content_hash) VALUES (?, ?, ?, 0, ?)",
+            (bytes(4 * Settings().embedding_dim), text, f"/docs/{name}", name),
+        ).lastrowid
+        agent.semantic.conn.execute("INSERT INTO chunks_fts (rowid, content) VALUES (?, ?)", (row, text))
+    return agent
+
+
+@pytest.mark.parametrize(("person", "theirs"), [("Maya", True), ("Sam", True), ("Leo", False)])
+def test_a_car_card_that_mentions_a_drivers_license_is_still_theirs(tmp_path, monkeypatch, person, theirs):
+    """The small print made the card an ID document, and "Insured:" was not read as a name."""
+    agent = _shared_card(tmp_path)
+    monkeypatch.setattr(
+        agent.inference, "generate", lambda *_a, **_k: f"{person}'s car insurance policy number is 1234567-LPM-01."
+    )
+    result = agent.ask(f"What's {person}'s car insurance policy number?")
+    assert ("1234567-LPM-01" in result["answer"]) is theirs
+    assert result["citations"] == (["Lone Prairie.pdf"] if theirs else [])
+
+
+def test_the_card_is_not_given_to_someone_it_does_not_insure():
+    from cogdex.memory.semantic import _is_policy_holder
+
+    assert _is_policy_holder(SHARED_CARD, ["Sam"])
+    assert _is_policy_holder("Named Insured\nLEO RIVERA and ANA RIVERA\n", ["Ana"])
+    assert not _is_policy_holder(SHARED_CARD, ["Leo"])
+    # A surname, or a name elsewhere on the page, is not who it insures.
+    assert not _is_policy_holder(SHARED_CARD, ["Rivera"])
+    assert not _is_policy_holder(f"{SHARED_CARD}\nAgent: Leo Hart", ["Leo"])
+
+
+def test_a_policy_number_is_not_given_as_a_drivers_license_number(tmp_path):
+    agent = _shared_card(tmp_path)
+    chunks = [{"source_path": "/docs/Lone Prairie.pdf", "content": SHARED_CARD}]
+    assert agent.semantic.someone_elses_id("What is Maya's driver's license number?", ["Lone Prairie.pdf"], chunks)
+    assert not agent.semantic.someone_elses_id("What is Maya's car policy number?", ["Lone Prairie.pdf"], chunks)

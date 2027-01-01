@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from cogdex import accounts, addresses, admission, amounts, birthdays, brevity, expiry, grounded, iddates, insurance, labelled, office, people, places, taxform, travel
+from cogdex import accounts, addresses, admission, amounts, birthdays, brevity, expiry, followup, grounded, iddates, insurance, labelled, office, people, places, readout, taxform, travel
 from cogdex.config import Settings, get_settings
 from cogdex.dates import dates_in, order_unclear, plausible_dates, reference_block
 from cogdex.inference.engine import InferenceEngine
@@ -407,8 +407,11 @@ _TIME = re.compile(r"\b\d{1,2}:\d{2}\s?(?:[AP]\.?M\.?)?", re.IGNORECASE)
 
 
 def _values(text: str) -> set[str]:
-    """Dates (as ISO), dollar amounts, and phone numbers in ``text``, normalized."""
+    """Dates (as ISO), dollar amounts, rates and phone numbers in ``text``, normalized."""
     found = {when.isoformat() for when in dates_in(text)}
+    # Visas run them together: "18JUN2026".
+    found |= {when.isoformat() for _, when in expiry._compact_dates(text)}
+    found |= set(re.findall(r"(?<![\d.])\d{1,3}(?:\.\d+)?%", text))
     found |= {"$" + amount.replace(",", "").removesuffix(".00") for amount in _MONEY.findall(text)}
     found |= set(_PHONE.findall(text))
     found |= {re.match(r"\d{1,2}:\d{2}", t)[0] for t in _TIME.findall(text)}
@@ -631,13 +634,29 @@ def printed_in(answer: str, text: str, question: str = "") -> bool:
         return {re.sub(r"\D", "", re.sub(r"[.,]00?$", "", run.rstrip("., "))).lstrip("0") for run in runs}
 
     source = f"{text}\n{question}"
+    answer = grounded.in_initials(answer, source)
     words = {word.casefold() for word in re.findall(r"[^\W\d_]{3,}", source)}
     months = {calendar.month_name[i].casefold() for i in range(1, 13)}
     names = {
         word.casefold()
         for word in re.findall(r"(?<![.!?:*\n] )(?<!^)\b[A-Z][^\W\d_]{2,}", answer)
     }
+    names = {name for name in names if not grounded.printed_in_two(name, source)}
     return numbers(answer) <= numbers(source) | {""} and names <= words | months
+
+
+# What a page prints, and what a question calls it.
+_IN_THE_PAGES_WORDS = [
+    (re.compile(r"\b(?:owe|bill|cost|much)\b", re.I), re.compile(r"\bpatient responsibility\b", re.I),
+     "Patient responsibility is the amount owed."),
+    (re.compile(r"\b(?:cost|much|price|paid)\b", re.I), re.compile(r"^\s*(?:total )?charged\s*:", re.I | re.M),
+     "Charged is what it cost."),
+]
+
+
+def _in_the_pages_words(question: str, text: str) -> str:
+    hints = [hint for asks, prints, hint in _IN_THE_PAGES_WORDS if asks.search(question) and prints.search(text)]
+    return " ".join([question, *(f"({hint})" for hint in hints)])
 
 
 def _unsupported_length(answer: str, chunks: list[dict]) -> bool:
@@ -838,6 +857,22 @@ class Agent:
                 "facts_used": [],
             }
 
+        asked_last = next((m["content"] for m in reversed(turns) if m.get("role") == "assistant"), "")
+        if turns and not asked_last.startswith(
+            (insurance.CLARIFY_PREFIX, people.CLARIFY_PREFIX, people.WHOSE_PREFIX)
+        ):
+            texts = self.semantic.document_texts()
+            names = people.named_on_a_page(texts)
+            whole = followup.spelled_out(question, turns, names)
+            if (
+                whole != question
+                or followup.stands_alone(question, names)
+                or followup.names_a_paper(question, [Path(path).stem for path in texts])
+            ):
+                # Without the earlier turns, which point at other people's papers.
+                result = self.ask(whole, max_tokens=max_tokens, temperature=temperature)
+                return {**result, "question": question}
+
         # "health" in reply to "Which insurance do you mean…?" is the original
         # question narrowed down, so answer that question.
         prompt_question = expand_abbreviations(question)
@@ -902,7 +937,7 @@ class Agent:
                 "question": question,
                 "answer": reply,
                 "citations": files,
-                "sources": self.semantic.chunks_for(
+                "sources": self.semantic.shown_with(
                     [path for path in documents if Path(path).name in files]
                 ),
                 "facts_used": [],
@@ -919,7 +954,7 @@ class Agent:
                     "question": question,
                     "answer": reply,
                     "citations": files,
-                    "sources": self.semantic.chunks_for(
+                    "sources": self.semantic.shown_with(
                         [path for path in documents if Path(path).name in files]
                     ),
                     "facts_used": [],
@@ -947,7 +982,7 @@ class Agent:
                     "question": question,
                     "answer": reply,
                     "citations": [Path(path).name for path in paths],
-                    "sources": self.semantic.chunks_for(paths),
+                    "sources": self.semantic.shown_with(paths),
                     "facts_used": [],
                 }
             reworded = insurance.member_id_instead(prompt_question, list(cards.values()))
@@ -1004,20 +1039,52 @@ class Agent:
                 "facts_used": [],
             }
 
+        whole = readout.without_last_four(prompt_question)
+        if whole:
+            result = self.ask(whole, max_tokens=max_tokens, temperature=temperature)
+            ending = readout.last_four(result["answer"]) if result["citations"] else None
+            if ending:
+                return {**result, "question": question, "answer": ending}
+
         remembered = self._remembered_identifier(prompt_question)
         if remembered:
             return {"question": question, **remembered}
 
         account = accounts.answer(prompt_question, documents, known)
+        asks_when_due = bills_only = False
+        if not account and scoped is None:
+            account = accounts.bill(prompt_question, documents, known)
+            if account and account[0] is None:
+                # Not read in code. The model answers, seeing only that company's bills.
+                scoped = [
+                    passage
+                    for path in account[1][:3]
+                    for passage in self.semantic.best_passages(expand_abbreviations(prompt_question), path)
+                ] or None
+                account = None
+                bills_only = scoped is not None
+                asks_when_due = bool(re.search(r"\bwhen\b|\bdate\b", prompt_question, re.IGNORECASE))
         if account:
             reply, paths = account
             return {
                 "question": question,
                 "answer": reply,
                 "citations": [Path(path).name for path in paths],
-                "sources": self.semantic.chunks_for(paths),
+                "sources": self.semantic.shown_with(paths),
                 "facts_used": [],
             }
+
+        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits, readout.password, readout.coverage, readout.previous_amount, readout.ssn_beside_a_name):
+            laid_out = reader(prompt_question, documents)
+            if laid_out:
+                reply, paths = laid_out
+                return {
+                    "question": question,
+                    "answer": reply,
+                    "citations": [Path(path).name for path in paths],
+                    "sources": self.semantic.shown_with(paths),
+                    "facts_used": [],
+                }
 
         read = addresses.answer(prompt_question, documents) or admission.answer(
             prompt_question, documents
@@ -1028,7 +1095,7 @@ class Agent:
                 "question": question,
                 "answer": "\n\n".join(part for part in (reply or NOT_FOUND_REPLY, caution) if part),
                 "citations": files,
-                "sources": self.semantic.chunks_for(
+                "sources": self.semantic.shown_with(
                     [path for path in documents if Path(path).name in files]
                 ),
                 "facts_used": [],
@@ -1043,7 +1110,7 @@ class Agent:
                 "question": question,
                 "answer": reply,
                 "citations": [Path(path).name],
-                "sources": self.semantic.chunks_for([path]),
+                "sources": self.semantic.shown_with([path]),
                 "facts_used": [],
             }
 
@@ -1057,11 +1124,27 @@ class Agent:
         )
         if labelled_reply:
             reply, paths = labelled_reply
+            if _BORN_WHERE.search(prompt_question):
+                reply = re.sub(r"^The place is\b", "The place of birth is", reply)
+            reply = people.name_whose_it_is(
+                prompt_question, reply, [Path(path).name for path in paths], documents
+            )
             return {
                 "question": question,
                 "answer": f"{reply}\n\n{note}" if note else reply,
                 "citations": [Path(path).name for path in paths],
-                "sources": self.semantic.chunks_for(paths),
+                "sources": self.semantic.shown_with(paths),
+                "facts_used": [],
+            }
+
+        lives = addresses.home(prompt_question, documents)
+        if lives:
+            reply, paths = lives
+            return {
+                "question": question,
+                "answer": reply,
+                "citations": [Path(path).name for path in paths],
+                "sources": self.semantic.shown_with(paths),
                 "facts_used": [],
             }
 
@@ -1127,11 +1210,24 @@ class Agent:
             backed = self._backed_up(prompt_question, answer, chunks, shown_facts, documents)
             answered = backed is not None
             answer = backed or answer
-        if not answered and scoped is None:
+        if not answered and (scoped is None or bills_only):
             second = self._second_look(asked, search_query, chunks, max_tokens, temperature)
             if second:
                 answer, chunks = second
                 answered = True
+        if (
+            answered
+            and scoped is None
+            and re.match(r"\W*where\b", prompt_question, re.IGNORECASE)
+            and dates_in(answer)
+            and not dates_in(prompt_question)
+            and "\n" not in answer.strip()
+        ):
+            # "Where is the jury duty?" met with the day of it.
+            asked = f"{asked} Give the place or address, not the date."
+            second = self._second_look(asked, search_query, chunks, max_tokens, temperature)
+            if second and not dates_in(second[0]):
+                answer, chunks = second
         memory_hit = _memory_fact_answer(prompt_question, facts)
         if not answered:
             # The glasses file was in context; the model still wrote "not found".
@@ -1198,6 +1294,18 @@ class Agent:
             answer, citations, note = NOT_FOUND_REPLY, [], None
         elif answered and (
             wrong_field_number(prompt_question, answer, chunks)
+            # A saved detail reaches the model without its page, where the label is.
+            or not _quotes_a_number_from(answer, chunks)
+            and wrong_field_number(
+                prompt_question,
+                answer,
+                [
+                    {"content": text, "source_path": path}
+                    for path, text in documents.items()
+                    if Path(path).name in citations
+                ],
+            )
+            or grounded.is_not_an_ssn(prompt_question, answer)
             or number_from_another_document(
                 prompt_question if _NAMES_A_DOCUMENT.search(prompt_question) else search_query,
                 answer,
@@ -1206,7 +1314,9 @@ class Agent:
         ):
             # A passport number labeled as a Social Security number is not that number.
             answer, citations, note = NOT_FOUND_REPLY, [], None
-        if answered and accounts.not_that_form(prompt_question, citations, documents):
+        if answered and asks_when_due and accounts.is_the_bill_date(answer, [c["content"] for c in chunks]):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+        elif answered and accounts.not_that_form(prompt_question, citations, documents):
             answer, citations, note = NOT_FOUND_REPLY, [], None
         elif answered and accounts.from_another_company(prompt_question, citations, documents, known):
             if turns:
@@ -1220,9 +1330,34 @@ class Agent:
             if checked:
                 answer, citations, note = checked
                 answered = bool(answer)
-                chunks = self.semantic.chunks_for(
+                chunks = self.semantic.shown_with(
                     [path for path in documents if Path(path).name in citations]
                 )
+        if (
+            answered
+            and answer != NOT_FOUND_REPLY
+            and citations != [MEMORY_CITATION]
+            and (
+                people.printed_only_for_others(prompt_question, answer, documents)
+                or people.somebody_elses_amount(prompt_question, answer, documents)
+                or birthdays.is_another_date(prompt_question, answer, documents)
+            )
+        ):
+            answer, citations, note = NOT_FOUND_REPLY, [], None
+            answered = False
+        if answered and answer != NOT_FOUND_REPLY:
+            today = datetime.now().astimezone().date()
+            answer = (
+                expiry.in_date_or_not(prompt_question, answer, documents, citations, today) or answer
+            )
+            answer = readout.not_shouted(answer)
+            answer = readout.every_date(prompt_question, answer, citations, documents) or answer
+            answer = grounded.finish_numbers(
+                prompt_question,
+                answer,
+                "\n".join(text for path, text in documents.items() if Path(path).name in citations),
+            )
+            answer = people.name_whose_it_is(prompt_question, answer, citations, documents)
         if (
             answered
             and answer != NOT_FOUND_REPLY
@@ -1301,6 +1436,10 @@ class Agent:
             if travel.is_travel_history(text):
                 sources.append(travel.summarize(text))
         sources += [c["content"] for c in chunks if not c.get("source_path")]
+        if grounded.is_a_bare_word_from_nowhere(answer, "\n".join([*sources, *(c["content"] for c in chunks)])):
+            return None
+        if grounded.is_not_a_date(answer):
+            return None
         if places.is_another_place(question, answer, sources):
             return None
         if amounts.is_a_plain_number(answer, sources) or amounts.is_another_code(question, sources):
@@ -1332,7 +1471,8 @@ class Agent:
             passages = self.semantic.best_passages(search_query, source)
             if not passages:
                 continue
-            prompt, passages, _ = self.build_prompt(question, chunks=passages)
+            asked = _in_the_pages_words(question, "\n".join(p["content"] for p in passages))
+            prompt, passages, _ = self.build_prompt(asked, chunks=passages)
             answer = self.inference.generate(
                 prompt, system=SYSTEM_PROMPT, max_tokens=max_tokens, temperature=temperature
             )
@@ -1371,7 +1511,7 @@ class Agent:
                 or holder.casefold() in asked
             )
         ]
-        sources = self.semantic.chunks_for(paths) if paths else []
+        sources = self.semantic.shown_with(paths) if paths else []
         if paths and not sources:
             sources = [{"source_path": path, "content": documents[path]} for path in paths]
         citations = [Path(path).name for path in paths] or [MEMORY_CITATION]
@@ -1405,7 +1545,7 @@ class Agent:
                 found.append(path)
         if not found:
             return [MEMORY_CITATION], []
-        return [Path(path).name for path in found], self.semantic.chunks_for(found)
+        return [Path(path).name for path in found], self.semantic.shown_with(found)
 
     def _travel_answer(self, question: str, search_query: str, chunks: list[dict]) -> dict | None:
         """Answer a travel lookup straight from the I-94 record, as a table.
@@ -1459,6 +1599,9 @@ class Agent:
         wanted = insurance.requested_kinds(text)
         note = None
         if not wanted:
+            named = insurance.only_document_named(text, whole)
+            if named:
+                return None, self.semantic.chunks_for([named]), None
             if len(found) > 1:
                 return insurance.clarify(found), None, None
             if not found:
@@ -1483,10 +1626,19 @@ _NAMES_A_DOCUMENT = re.compile(
 )
 
 
+def _quotes_a_number_from(answer: str, chunks: list[dict]) -> bool:
+    """Whether a number in the answer is on a page that was looked up."""
+    numbers = {run for run in re.findall(r"[A-Z0-9][A-Z0-9-]{4,}", answer.upper()) if any(c.isdigit() for c in run)}
+    return any(number in chunk.get("content", "").upper() for number in numbers for chunk in chunks)
+
+
 def expand_abbreviations(text: str) -> str:
     """Spell out "DL", which retrieval and the model otherwise treat as two letters."""
     text = insurance.name_the_number(text)
     text = _DL.sub("driver's licence", text)
+    text = re.sub(r"\bktn\b", "Known Traveler Number", text, flags=re.IGNORECASE)
+    # A record may print only the three names.
+    text = re.sub(r"\bmmr\b(?!\W*measles)", "MMR (measles mumps rubella)", text, flags=re.IGNORECASE)
     # "What's Maya's DL?" is asking for its number.
     return _BARE_LICENCE.sub(r"\g<0> number", text)
 

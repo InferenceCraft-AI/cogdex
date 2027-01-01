@@ -3,7 +3,7 @@ import { AddDocuments } from "../components/AddDocuments";
 import { GroupFilter } from "../components/GroupFilter";
 import { Icon } from "../components/Icon";
 import { openOnMac } from "../files";
-import { DOC_GROUPS, addedDate, docGroup, docTitle, plural, shortenHome } from "../labels";
+import { DOC_GROUPS, addedDate, docGroup, docTitle, findDocuments, folderName, plural, shortenHome } from "../labels";
 import type { DocumentRow, SkippedFile } from "../types";
 import { CARD, PAGE } from "../ui";
 
@@ -36,7 +36,6 @@ export function DocumentsView({
   onPreview,
 }: Props) {
   const [filter, setFilter] = useState("");
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const groups = DOC_GROUPS.map((group) => ({
     ...group,
     count: documents.filter((doc) => docGroup(doc.name).id === group.id).length,
@@ -44,11 +43,10 @@ export function DocumentsView({
   const [chosen, setChosen] = useState<string | null>(null);
   // A group whose last document has gone must not leave the list empty.
   const selected = groups.length > 1 ? (groups.find((group) => group.id === chosen) ?? null) : null;
-  const shown = documents.filter((doc) => {
-    if (selected && docGroup(doc.name).id !== selected.id) return false;
-    const text = `${docTitle(doc.name)} ${doc.name} ${docGroup(doc.name).label}`.toLowerCase();
-    return words.every((word) => text.includes(word));
-  });
+  const shown = findDocuments(
+    selected ? documents.filter((doc) => docGroup(doc.name).id === selected.id) : documents,
+    filter,
+  );
 
   return (
     <div className={PAGE}>
@@ -57,15 +55,15 @@ export function DocumentsView({
           <h1 className="text-[22px] font-semibold tracking-tight">Documents</h1>
           {syncDir && !folderNotice && (
             <p className="mt-1 text-sm text-on-surface-variant">
-              Anything you put in{" "}
+              Your Cogdex folder is{" "}
               <button
                 type="button"
                 onClick={() => openOnMac(syncDir)}
                 className="font-medium text-primary hover:underline"
               >
                 {shortenHome(syncDir)}
-              </button>{" "}
-              is added for you.
+              </button>
+              . Cogdex reads the files you put there.
             </p>
           )}
         </div>
@@ -146,7 +144,9 @@ export function DocumentsView({
         <p className={`${CARD} p-8 text-center text-sm text-on-surface-variant`}>
           {documents.length
             ? `No document ${selected ? `in ${selected.label} ` : ""}is named “${filter.trim()}”.`
-            : "No documents yet. Add a PDF, photo or scan to begin."}
+            : `No documents yet. Choose Add documents, drag files onto this window, or put them in your ${
+                syncDir ? folderName(syncDir) : "Cogdex"
+              } folder.`}
         </p>
       )}
 

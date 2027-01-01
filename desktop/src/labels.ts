@@ -8,7 +8,7 @@ const GROUPS: (DocGroup & { match: RegExp })[] = [
   { id: "money", label: "Tax, pay and banking", icon: "account_balance", match: /tax|\bw ?2\b|1099|1040|pay ?stub|payslip|bank|checking|savings|statement of account|credit card|receipt|invoice/i },
   { id: "health", label: "Health", icon: "favorite", match: /medical|health|vaccin|clinic|doctor|prescription|lab|dental|hospital/i },
   { id: "home", label: "Home and bills", icon: "home", match: /lease|deed|mortgage|rent|utilit|electric|energy|water|gas|internet|bill|property|\bhoa\b/i },
-  { id: "vehicle", label: "Car", icon: "directions_car", match: /vehicle|registration|\bcar\b|\bauto\b|parking/i },
+  { id: "vehicle", label: "Car", icon: "directions_car", match: /vehicle|(?<!\b(?:camp|voter|school|event|class|course|business|company|student|marriage|birth|conference) )registration|\bcar\b|\bauto\b|parking/i },
   { id: "school", label: "School and work", icon: "school", match: /school|report card|transcript|diploma|degree|resume|offer letter|employment/i },
 ];
 
@@ -23,9 +23,21 @@ export function docTitle(name: string): string {
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     // A scan or list number says nothing. A year does.
     .replace(/^(?!(?:19|20)\d\d\b)\d{1,4}\s+(?=[A-Za-z]{2})/, "")
+    // "110 H4 Visa": three digits at most, so "1099 K1" keeps its form number.
+    .replace(/^\d{1,3}\s+(?=[A-Za-z]\d)/, "")
     .replace(/\s+/g, " ")
     .trim();
   return words || name;
+}
+
+/** Documents whose name has every word. The group's name counts only when no document's own name does:
+ * "visa" listed every passport and licence, because they sit under "Passports, visas and ID". */
+export function findDocuments<T extends { name: string }>(documents: T[], typed: string): T[] {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  const having = (text: (doc: T) => string) =>
+    documents.filter((doc) => words.every((word) => text(doc).toLowerCase().includes(word)));
+  const named = having((doc) => `${docTitle(doc.name)} ${doc.name}`);
+  return named.length ? named : having((doc) => `${docTitle(doc.name)} ${doc.name} ${docGroup(doc.name).label}`);
 }
 
 export function docGroup(name: string): DocGroup {
@@ -72,6 +84,11 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 
 export function shortenHome(path: string): string {
   return path.replace(/^\/Users\/[^/]+/, "~");
+}
+
+/** A folder's own name, as Finder shows it. */
+export function folderName(path: string): string {
+  return path.replace(/\/+$/, "").split("/").pop() || path;
 }
 
 /** The folder a file or folder sits in. */

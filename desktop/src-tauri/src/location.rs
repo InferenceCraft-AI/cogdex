@@ -15,18 +15,18 @@ pub struct AppLocation {
     pub needs_move: bool,
 }
 
-fn bundle_path() -> Option<PathBuf> {
+pub fn bundle_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // Cogdex.app/Contents/MacOS/cogdex
     let bundle = exe.parent()?.parent()?.parent()?.to_path_buf();
     (bundle.extension()? == "app").then_some(bundle)
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
 }
 
-fn in_applications(bundle: &Path) -> bool {
+pub fn in_applications(bundle: &Path) -> bool {
     bundle.starts_with("/Applications") || bundle.starts_with(home().join("Applications"))
 }
 

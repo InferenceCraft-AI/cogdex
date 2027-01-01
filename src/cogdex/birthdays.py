@@ -12,8 +12,10 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from cogdex.dates import dates_in
+from cogdex.dates import dates_in, plausible_dates
 from cogdex.expiry import _display_name
+from cogdex.memory.semantic import _labeled_field
+from cogdex.people import _FILENAME_NOT_A_NAME
 
 # "bithday" is the spelling that showed up in the chat box.
 _BIRTHDAY = r"(?:birth\s*days?|bithdays?|birtdays?|brithdays?|dobs?)"
@@ -23,10 +25,25 @@ _LISTS = re.compile(
     r"|\bdates of birth\b",
     re.IGNORECASE,
 )
+# "Tell me birthdays you know", "what birthdays do you have?": birthdays, in the
+# plural, and nothing that narrows them down to a person or a month.
+_PLURAL = re.compile(r"\b(?:birth\s*days|bithdays|birtdays|brithdays|dobs)\b", re.IGNORECASE)
+_ASKING = frozenset(
+    "a about any are can could do documents files find for from get give got have hello hey hi i in is know "
+    "known me my of on our please records remember saved see stored tell that the there thanks to u us we "
+    "what whats what's which who whose would you your".split()
+)
 _ONE_PERSON = re.compile(r"\b[A-Za-z]+'s\s+birthday\b", re.IGNORECASE)
 _SUMMARY_NAME = re.compile(r"^Full name:\s*(.+)$", re.MULTILINE)
 _SUMMARY_DOB = re.compile(r"^Date of birth:\s*(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
-_DOB_LABEL = re.compile(r"\b(?:date of birth|birth date)\b", re.IGNORECASE)
+_DOB_LABEL = re.compile(r"\b(?:date of birth|birth\s?date|dob)\b", re.IGNORECASE)
+# The next date on the page is when a visa starts or a licence ends.
+_OTHER_DATE = re.compile(
+    r"\b(?:expir\w*|issued?|valid|effective|from|until|start\w*|end\w*|date of (?!birth)\w+)\b", re.IGNORECASE
+)
+_RUN_TOGETHER = re.compile(r"\b(\d{1,2})([A-Z]{3})(\d{4})\b", re.IGNORECASE)
+_ANIMAL = re.compile(r"\b(?:rabies|veterinar\w+|canine|feline|microchip)\b", re.IGNORECASE)
+_NAME = re.compile(r"[^\W\d_][^\W\d_.'-]*(?: [^\W\d_][^\W\d_.'-]*\.?){1,4}")
 _GIVEN = re.compile(r"given names?\b[^\n]*?\s{2,}([A-Za-z][A-Za-z' -]+)", re.IGNORECASE)
 _SURNAME = re.compile(r"\bsurname\b[^\n]*?\s{2,}([A-Za-z][A-Za-z' -]+)", re.IGNORECASE)
 _FACT_PREDICATES = frozenset({"date of birth", "birthday", "dob"})
@@ -45,7 +62,10 @@ def lists_birthdays(question: str) -> bool:
         r"\b(?:all|every|everyone)\b", question, re.IGNORECASE
     ):
         return False
-    return bool(_LISTS.search(question))
+    if _LISTS.search(question):
+        return True
+    rest = _PLURAL.sub(" ", question.casefold().replace("\u2019", "'"))
+    return bool(_PLURAL.search(question)) and set(re.findall(r"[\w']+", rest)) <= _ASKING
 
 
 def answer(
@@ -89,18 +109,54 @@ def _from_summary(text: str) -> tuple[str, date] | None:
 
 def _from_label(text: str, path: str) -> tuple[str, date] | None:
     match = _DOB_LABEL.search(text)
-    if not match:
+    if not match or _ANIMAL.search(text):
         return None
-    parsed = dates_in(text[match.end() : match.end() + 48], document=text)
-    if not parsed:
-        return None
+    born = _date_after(text[match.end() :], text)
+    return (_holder(text, path), born) if born else None
+
+
+def _date_after(rest: str, document: str) -> date | None:
+    """The date beside a label, or on one of the two lines below it."""
+    today = date.today()
+    lines = rest.split("\n", 1)
+    below = [line for line in lines[1].splitlines() if line.strip()][:2] if len(lines) > 1 else []
+    for line in [lines[0], *below]:
+        other = _OTHER_DATE.search(line)
+        own = _RUN_TOGETHER.sub(r"\1 \2 \3", line[: other.start()] if other else line)
+        for day in dates_in(own, document=document):
+            if today.year - 120 <= day.year and day <= today:
+                return day
+        if other:
+            return None
+    return None
+
+
+def _holder(text: str, path: str) -> str:
+    """The name printed on the page, or else the one in the file's name."""
+    full = _named(_labeled_field(text, r"Full name"))
     given = _GIVEN.search(text)
     surname = _SURNAME.search(text)
-    if given and surname:
-        name = f"{given.group(1).strip()} {surname.group(1).strip()}"
-    else:
-        name = _display_name(path)
-    return name, parsed[0]
+    parts = (
+        (given.group(1), surname.group(1))
+        if given and surname
+        else (_labeled_field(text, r"Given names?"), _labeled_field(text, r"Surname"))
+    )
+    if not full and all(parts):
+        full = " ".join(part.strip() for part in parts if part)
+    full = full or _named(_labeled_field(text, r"(?m:^)[^\S\n]*(?:(?:Legal )?Name|Patient(?: name)?)"))
+    if full:
+        return full
+    # "Birth Certificate Ava" is about Ava.
+    words = [
+        word
+        for word in re.findall(r"[^\W\d_]{3,}", _display_name(path))
+        if word.casefold() not in _FILENAME_NOT_A_NAME
+    ]
+    return " ".join(words) or _display_name(path)
+
+
+def _named(value: str | None) -> str | None:
+    return value if value and _NAME.fullmatch(value) else None
 
 
 def _from_facts(facts: list[dict]) -> list[Birthday]:
@@ -128,7 +184,9 @@ def _same_person(left: Birthday, right: Birthday) -> bool:
     a, b = _tokens(left.name), _tokens(right.name)
     if not a or not b:
         return False
-    if not (a <= b or b <= a or len(a & b) >= 2):
+    # Twins share a birthday, a surname and sometimes a middle name.
+    first = {re.findall(r"[A-Za-z]{3,}", item.name)[0].lower() for item in (left, right)}
+    if not (a <= b or b <= a or (len(a & b) >= 2 and first <= a & b)):
         return False
     # A US form prints 08/04/1987; a passport machine line prints 1987-08-04.
     # Those are the same day, read from opposite ends.
@@ -152,7 +210,9 @@ def _prefer(current: Birthday, challenger: Birthday) -> Birthday:
         return challenger
     if challenger.path and "passport" in Path(challenger.path).name.lower():
         return challenger
-    return current
+    if "passport" in Path(current.path or "").name.lower():
+        return current
+    return max(current, challenger, key=lambda item: len(_tokens(item.name)))
 
 
 def _dedupe(items: list[Birthday]) -> list[Birthday]:
@@ -174,3 +234,29 @@ def _pretty(name: str) -> str:
 def _count(n: int) -> str:
     words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
     return words[n] if n < len(words) else str(n)
+
+
+_ASKS_A_BIRTHDAY = re.compile(r"\bbirth\s*da(?:y|te)\b|\bdate of birth\b|\bdob\b|\bwhen (?:was|were)\b.*\bborn\b", re.IGNORECASE)
+_BIRTH = re.compile(r"birth|born|\bdob\b|naiss|nacim|geburt|naci", re.IGNORECASE)
+
+
+def is_another_date(question: str, answer: str, documents: dict[str, str]) -> bool:
+    """True when the birthday given is printed only beside some other label.
+
+    "Registered: 03 Mar 2022" on a dog's microchip form was given as its birthday.
+    """
+    given = set(plausible_dates(answer)) - set(plausible_dates(question))
+    if not _ASKS_A_BIRTHDAY.search(question) or len(given) != 1:
+        return False
+    labelled = False
+    for text in documents.values():
+        lines = [line for line in text.splitlines() if line.strip()]
+        for at, line in enumerate(lines):
+            if not given & set(plausible_dates(line)):
+                continue
+            if _BIRTH.search(" ".join(lines[max(0, at - 3) : at + 1])):
+                return False
+            if not re.match(r"\s*[^\W\d_][^:]{2,40}:\s*\S", line):
+                return False
+            labelled = True
+    return labelled

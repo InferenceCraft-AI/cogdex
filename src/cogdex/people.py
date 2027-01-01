@@ -8,8 +8,10 @@ that is — with no document citations.
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
+from cogdex.dates import plausible_dates
 from cogdex.memory.semantic import (
     _ID_DOCUMENT,
     _IDENTITY_PRIMARY,
@@ -49,6 +51,11 @@ _OWN_DOCUMENT = (
         "driver's licence",
         re.compile(r"driver|licen[cs]e", re.I),
     ),
+    (
+        re.compile(r"\bsocial\s+security\b(?!\s+(?:benefit|income|statement|office|tax|wage))|\bssn\b", re.IGNORECASE),
+        "Social Security number",
+        re.compile(r"social[\W_]*security[\W_]*card|social security number\s*:|(?<![a-z])ssn(?![a-z])", re.IGNORECASE),
+    ),
 )
 
 
@@ -65,6 +72,7 @@ _FILENAME_NOT_A_NAME = frozenset({
     "img", "image", "dsc", "pxl", "screenshot", "copy", "doc", "document", "file", "page", "front", "back",
     "new", "old", "final", "signed", "auto", "car", "home", "bank", "credit", "green", "global", "medicare",
     "cable", "utility", "internet", "phone", "offer", "letter", "hotel", "boarding", "pass", "labs", "lab",
+    "social", "security", "blood", "type",
     "vaccines", "diploma", "jury", "property", "health", "birth", "cert", "certificate", "marriage",
     "naturalization", "uscis", "ead", "pasaporte", "passeport", "reisepass", "licencia", "statements",
 })
@@ -338,7 +346,7 @@ def clarify_whose(question: str, documents: dict[str, str]) -> str | None:
     Household indexes often hold a parent's and a child's passport. \"My\" has no
     person token, so retrieval returns both and the model picks one at random.
     """
-    if not _SELF.search(question) or person_tokens(question):
+    if not _SELF.search(question) or set(person_tokens(question)) - {"social", "security"}:
         return None
     kind = None
     match = None
@@ -485,6 +493,18 @@ def answer_about_someone_else(question: str, answer: str, documents: dict[str, s
     return first not in asked
 
 
+def named_on_a_page(documents: dict[str, str]) -> set[str]:
+    """First names a document prints for its holder. "Gym_Membership" names no Gym."""
+    from cogdex import labelled
+
+    found = set(_people_on_file(documents))
+    for path, text in documents.items():
+        page = labelled.read(path, text)
+        if page and page.named:
+            found |= page.holders
+    return {name.casefold() for name in found if len(name) > 1}
+
+
 def _people_on_file(documents: dict[str, str]) -> set[str]:
     """First names the index is sure are people, unlike known_given_names' "car"."""
     found = set()
@@ -535,6 +555,113 @@ def cites_only_other_people(
         and any(_mentions(name, path, text, known - {name}) for name in others)
         for path, text in cited
     )
+
+
+def _stated(answer: str, question: str) -> list[str]:
+    """The value an answer gives: "O positive" in "Mia's blood type is **O positive**."."""
+    text = answer.strip()
+    values = re.findall(r"\*\*([^*\n]{2,60})\*\*", text)
+    if "\n" not in text:
+        # Two characters or more, so the stars of "***-**-2291" stay.
+        plain = re.sub(r"\*\*([^*\n]{2,})\*\*", r"\1", text)
+        last = re.split(r"\s(?:is|was|are)\s(?:an?\s|the\s)?", plain)[-1]
+        # "…, which is today" gives no value.
+        if re.search(r"[A-Z\d]", last):
+            values.append(last)
+    asked = {word.casefold() for word in re.findall(r"\w+", question)} | {"yes", "no"}
+    return [
+        value
+        for found in values
+        if len(value := found.strip(" .,:;")) <= 60
+        and any(word.casefold() not in asked for word in re.findall(r"\w+", value))
+    ]
+
+
+_MONEY = re.compile(r"\$[ \t]?(\d[\d,]*(?:\.\d{2})?)(?![\d,]*\d)")
+
+
+def somebody_elses_amount(question: str, answer: str, documents: dict[str, str]) -> bool:
+    """Leo's "$25,000" given as Omar's coverage: Omar's own policy prints no such amount.
+
+    An amount on a page that names nobody, such as a bill, is not refused.
+    """
+    if is_relation_question(question):
+        return False
+    known = named_on_a_page(documents)
+    asked = {token.casefold() for token in person_tokens(question)} & known
+    given = {amount.replace(",", "").removesuffix(".00") for amount in _MONEY.findall(answer)}
+    if len(asked) != 1 or not given:
+        return False
+    name = next(iter(asked))
+    others = known - asked
+    held_by_others = False
+    for path, text in documents.items():
+        printed = {
+            amount.replace(",", "").removesuffix(".00") for amount in re.findall(r"\d[\d,]*(?:\.\d{2})?", text)
+        }
+        if not given & printed:
+            continue
+        if _mentions(name, path, text, others) or not any(_mentions(n, path, text, known - {n}) for n in others):
+            return False
+        held_by_others = True
+    return held_by_others
+
+
+def printed_only_for_others(question: str, answer: str, documents: dict[str, str]) -> bool:
+    """True when the value given is printed, but only in other people's documents.
+
+    Checked against every document, not the ones cited. Asked for Leo's Social
+    Security number, the model gave the "***-**-2291" on Sam's card. A masked number
+    ties to no file, so checks that start from the citation had nothing to look at.
+    """
+    for value in _stated(answer, question):
+        spaced = r"\s+".join(re.escape(part) for part in value.split())
+        printed = re.compile(rf"(?<!\w){spaced}(?!\w)", re.IGNORECASE)
+        # "12 September 2028" is printed "09/12/2028", on somebody else's licence.
+        days = set(plausible_dates(value))
+        # "It expired 5 days ago (today is 31 December)": today is nobody's detail, though a permit may end on it.
+        if date.today() in days:
+            continue
+        files = [
+            Path(path).name
+            for path, text in documents.items()
+            if printed.search(text) or days and days <= set(plausible_dates(text))
+        ]
+        if files and cites_only_other_people(question, files, documents):
+            return True
+    return False
+
+
+_YOURS = re.compile(r"^(?:Your|The)\b(?=[^\n]*\b(?:is|was|expires|are)\b)", re.IGNORECASE)
+_PERSONAL_DETAIL = re.compile(
+    r"\bsocial security\b|\bssn\b|\bblood (?:type|group)\b|\bpassport\b|\bvisa\b|"
+    r"\blicen[cs]e\b|\bbirth\w*\b|\bprescription\b",
+    re.IGNORECASE,
+)
+_HOLDER = r"Full name|Given names?|(?:Legal )?Name|Patient"
+
+
+def name_whose_it_is(
+    question: str, answer: str, citations: list[str], documents: dict[str, str]
+) -> str:
+    """Say "Mia's Social Security number is…", not "Your…", when it is read off Mia's card.
+
+    Cogdex does not know which of the people on file is asking.
+    """
+    if (
+        not _SELF.search(question)
+        or not _PERSONAL_DETAIL.search(question)
+        or is_relation_question(question)
+        or set(person_tokens(question)) & _people_on_file(documents)
+    ):
+        return answer
+    holders = set()
+    for path, text in documents.items():
+        if Path(path).name in citations:
+            name = re.findall(r"[^\W\d_]{2,}", _labeled_field(text, _HOLDER) or "")
+            holders.add(name[0].capitalize() if name else "")
+    holder = holders.pop() if len(holders) == 1 else ""
+    return _YOURS.sub(f"{holder}'s", answer, count=1) if holder else answer
 
 
 _ID_DETAIL = re.compile(r"\b(?:number|no|expir\w*|valid|born|birthday|birth|dob|ssn)\b", re.IGNORECASE)

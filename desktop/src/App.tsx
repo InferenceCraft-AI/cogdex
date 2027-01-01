@@ -64,6 +64,7 @@ export default function App() {
   const { view, setView, back, forward } = useViewHistory("home");
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [settingUp, setSettingUp] = useState(false);
   const [needsMove, setNeedsMove] = useState(false);
   const [booting, setBooting] = useState(true);
   const [showWizard, setShowWizard] = useState(false);
@@ -76,6 +77,8 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  // "Not now" holds until the files being read are done, not until the next one.
+  const reviewLater = useRef(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [library, setLibrary] = useState<Library>(EMPTY);
   const [adding, setAdding] = useState(false);
@@ -266,11 +269,14 @@ export default function App() {
         gathered.push(...events);
         if (!gathered.length) localStorage.setItem(KEY, String(latest_id));
         else if (readyToAnnounce(events.length, pending ?? 0, Date.now() - since)) announce();
-        if (!events.length) return;
+        if (!events.length) {
+          if (!pending) reviewLater.current = false;
+          return;
+        }
 
         await refreshStatus();
         const changed = changedPaths(events);
-        if ((await fetchReviews()).some((review) => changed.has(review.path))) {
+        if (!reviewLater.current && (await fetchReviews()).some((review) => changed.has(review.path))) {
           setReviewOpen(true);
         }
       } catch {
@@ -483,7 +489,9 @@ export default function App() {
         documents={status?.documents ?? null}
         attention={library.alerts.filter((a) => a.status !== "ok" && a.days_left >= -90).length}
         sync={
-          conn === "bad" || bootError
+          !bootError && (settingUp || status?.download)
+            ? "setup"
+            : conn === "bad" || bootError
             ? "offline"
             : booting || !status
               ? "starting"
@@ -534,6 +542,7 @@ export default function App() {
             <SetupWizard
               status={status}
               onStatus={setStatus}
+              onBusy={setSettingUp}
               onAuthError={() => setTokenOpen(true)}
               onClose={() => {
                 sessionStorage.setItem("cogdex.wizardDismissed", "1");
@@ -553,6 +562,7 @@ export default function App() {
               library={library}
               ready={conn === "ok"}
               adding={adding}
+              syncDir={status?.sync_dir ?? null}
               folderNotice={folderNotice}
               pendingReviews={reviews.length}
               onAsk={(question) => void onAsk(question)}
@@ -628,7 +638,11 @@ export default function App() {
       {reviewOpen && reviews.length > 0 && (
         <ReviewDialog
           reviews={reviews}
-          onClose={() => setReviewOpen(false)}
+          onClose={() => {
+            reviewLater.current = true;
+            setReviewOpen(false);
+          }}
+          onDone={() => setReviewOpen(false)}
           onChanged={() => void refreshStatus()}
           onToast={showToast}
         />

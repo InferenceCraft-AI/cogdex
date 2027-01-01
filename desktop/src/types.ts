@@ -114,7 +114,15 @@ export type ModelStatus = {
   present: boolean;
 };
 
+export type DownloadProgress = {
+  step: "engine" | "chat" | "embedding";
+  received: number;
+  total: number;
+  idle_seconds: number;
+};
+
 export type SetupStatus = {
+  download?: DownloadProgress | null;
   ollama_reachable: boolean;
   ollama_url: string;
   ollama_error?: string | null;

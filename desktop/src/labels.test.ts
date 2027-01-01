@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addedDate, docGroup, docTitle, initials, isInside, niceDate, parentFolder, plural, sentence } from "./labels.ts";
+import { addedDate, docGroup, docTitle, findDocuments, initials, isInside, niceDate, parentFolder, plural, sentence } from "./labels.ts";
 
 test("file names become words", () => {
   assert.equal(docTitle("106_Drivers_Licence_Leo.pdf"), "Drivers Licence Leo");
@@ -19,6 +19,28 @@ test("documents are grouped by what they are", () => {
   assert.equal(docGroup("Sam_W2.txt").id, "money");
   assert.equal(docGroup("Lakeview_Water_Bill.txt").id, "home");
   assert.equal(docGroup("Holiday.jpg").id, "other");
+});
+
+test("a list number before a form's name is dropped, and a form number is kept", () => {
+  assert.equal(docTitle("110_H4_Visa_Nia.txt"), "H4 Visa Nia");
+  assert.equal(docTitle("07_H1B_Visa_Nia.txt"), "H1B Visa Nia");
+  assert.equal(docTitle("1099_K1_Nia.pdf"), "1099 K1 Nia");
+});
+
+test("only a vehicle's registration is a car paper", () => {
+  assert.equal(docGroup("Vehicle_Registration_Nia.txt").id, "vehicle");
+  assert.equal(docGroup("Registration.pdf").id, "vehicle");
+  assert.equal(docGroup("Voter_Registration_Nia.txt").id, "other");
+  assert.equal(docGroup("Camp_Registration_Omar.txt").id, "other");
+});
+
+test("searching finds names first, and a group only when no name matches", () => {
+  const all = ["Nia_H4_Visa.pdf", "Nia_Passport.pdf", "Omar_Licence.pdf", "Water_Bill.pdf"].map((name) => ({ name }));
+  const found = (typed: string) => findDocuments(all, typed).map((doc) => doc.name);
+  assert.deepEqual(found("visa"), ["Nia_H4_Visa.pdf"]);
+  assert.deepEqual(found("visas"), ["Nia_H4_Visa.pdf", "Nia_Passport.pdf", "Omar_Licence.pdf"]);
+  assert.deepEqual(found("zzzz"), []);
+  assert.equal(found("").length, 4);
 });
 
 test("small text helpers", () => {

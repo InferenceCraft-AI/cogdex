@@ -53,8 +53,10 @@ _BRAND_MARKERS = {
 
 # Without one of these a document merely mentioning "medical" or "vehicle" is not a card.
 _INSURANCE_SIGNAL = re.compile(
-    r"\b(?:insurance|insurer|member id|subscriber|policy (?:number|no)|grp)\b",
-    re.IGNORECASE,
+    r"\b(?:insurance|insurer|member id|subscriber|policy (?:number|no)|grp)\b"
+    # "Policy: HR-33019" above "Insured: Leo Rivera".
+    r"|^\s*policy\s*[:#]\s*(?=\S*\d)|^\s*(?:named )?insured\s*:",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 # Gyms, libraries and airlines print a member ID too. Alone it proves nothing.
@@ -270,6 +272,30 @@ def group_by_kind(documents: dict[str, str]) -> dict[str, list[str]]:
         if kind:
             grouped.setdefault(kind, []).append(source)
     return {kind: grouped[kind] for kind in KIND_LABELS if kind in grouped}
+
+
+def only_document_named(question: str, documents: dict[str, str]) -> str | None:
+    """The one insurance paper with every telling word of the question on it.
+
+    Travel, pet and flood cover have no kind above. "The flood insurance estimate" was
+    met with "health, dental, vision, car, home, or life?".
+    """
+    words = {
+        re.sub(r"'s?$", "", word)
+        for word in re.findall(r"[^\W\d_][\w'-]{2,}", question.casefold().replace("\u2019", "'"))
+    } - _REPLY_FILLER - {"much", "many", "when", "who", "where", "does", "are", "cost", "expire", "expires"}
+    if not words:
+        return None
+    fits = [
+        path
+        for path, text in documents.items()
+        if (page := f"{re.sub(r'[_-]+', ' ', Path(path).stem)}\n{text}")
+        and re.search(r"\binsur|\bpolicy\b", page, re.IGNORECASE)
+        and not is_not_a_policy(text)
+        and not Path(path).stem.upper().endswith("INDEX")
+        and all(re.search(rf"\b{re.escape(word)}\b", page, re.IGNORECASE) for word in words)
+    ]
+    return fits[0] if len(fits) == 1 else None
 
 
 def _describe(kind: str, sources: list[str]) -> str:

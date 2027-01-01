@@ -7,6 +7,7 @@ import {
   exportMemory,
   reindex,
   setSyncFolder,
+  uninstallCogdex,
 } from "../api";
 import { checkForAppUpdate } from "../appUpdate";
 import { ConfirmDialog, type ConfirmRequest } from "../components/ConfirmDialog";
@@ -273,6 +274,42 @@ export function SettingsView({ status, ready, onChanged, onToast, onOpenWizard }
             onToast(`Couldn’t open Mail. Send the copied report to ${SUPPORT_EMAIL} yourself.`, "bad")
           }
         />
+      </Section>
+
+      <Section title="Uninstall">
+        <Row
+          title="Uninstall Cogdex"
+          detail="Removes the app, its AI and everything it saved. Your original files are not touched."
+        >
+          <DangerButton
+            label={busy === "uninstall" ? "Uninstalling…" : "Uninstall…"}
+            disabled={!!busy}
+            onClick={() =>
+              setConfirming({
+                title: "Uninstall Cogdex?",
+                message: (
+                  <>
+                    <p>
+                      This removes Cogdex from this Mac, with its AI (about 3 GB), your saved details,
+                      questions and reminders. This can’t be undone, so save a copy of your details first
+                      if you want them.
+                    </p>
+                    <p className="mt-2">
+                      The files in your Cogdex folder stay. So does Ollama, if you installed it yourself.
+                    </p>
+                  </>
+                ),
+                confirmLabel: "Uninstall",
+                typeToConfirm: "uninstall",
+                onConfirm: () =>
+                  void run("uninstall", async () => {
+                    await uninstallCogdex();
+                    return null;
+                  }),
+              })
+            }
+          />
+        </Row>
       </Section>
 
       <p className="text-center text-xs text-on-surface-variant">

@@ -11,13 +11,17 @@ type Problem = { where: "subject" | "fields" | "request"; message: string };
 
 type Props = {
   reviews: Review[];
+  /** Put off with documents still to check. */
   onClose: () => void;
+  /** Every document was checked. */
+  onDone: () => void;
   onChanged: () => void;
   onToast: (message: string, kind?: "ok" | "bad") => void;
 };
 
-export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
+export function ReviewDialog({ reviews, onClose, onDone, onChanged, onToast }: Props) {
   const [queue, setQueue] = useState(reviews);
+  const [shown, setShown] = useState(() => new Set(reviews.map((review) => review.id)));
   const current = queue[0];
   const [subject, setSubject] = useState(current?.subject ?? "");
   const [fields, setFields] = useState<DraftField[]>(
@@ -33,6 +37,15 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
     setProblem(null);
   }, [current]);
 
+  // More can arrive while this is open: a folder is read one document at a time.
+  // They go to the end, so the one being checked stays where it is.
+  useEffect(() => {
+    const arrived = reviews.filter((review) => !shown.has(review.id));
+    if (!arrived.length) return;
+    setShown(new Set([...shown, ...arrived.map((review) => review.id)]));
+    setQueue((waiting) => [...waiting, ...arrived]);
+  }, [reviews, shown]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) onClose();
@@ -41,17 +54,21 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, onClose]);
 
+  const finished = !current;
+  useEffect(() => {
+    if (finished) onDone();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished]);
+
   if (!current) {
     return null;
   }
 
   const chosen = fields.filter((field) => field.keep && field.object.trim());
 
-  async function finish() {
-    const remaining = queue.slice(1);
-    setQueue(remaining);
+  function finish() {
+    setQueue((waiting) => waiting.slice(1));
     onChanged();
-    if (!remaining.length) onClose();
   }
 
   async function onSave() {
@@ -74,7 +91,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
         chosen.map(({ predicate, object }) => ({ predicate, object: object.trim() })),
       );
       onToast(`Saved ${plural(saved.facts.length, "detail")} for ${subject.trim()}`);
-      await finish();
+      finish();
     } catch (error) {
       setProblem({ where: "request", message: error instanceof Error ? error.message : "Couldn’t save. Try again." });
     } finally {
@@ -89,7 +106,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
     try {
       await dismissReview(current.id);
       onToast("Nothing was saved");
-      await finish();
+      finish();
     } catch (error) {
       setProblem({ where: "request", message: error instanceof Error ? error.message : "That didn’t work. Try again." });
     } finally {
@@ -107,7 +124,7 @@ export function ReviewDialog({ reviews, onClose, onChanged, onToast }: Props) {
                 <h3 className="text-lg font-semibold text-on-surface">Check these details</h3>
                 <p className="mt-1 text-sm text-on-surface-variant">
                   {docTitle(current.name)} · {current.kind_label}
-                  {queue.length > 1 ? ` · ${reviews.length - queue.length + 1} of ${reviews.length}` : ""}
+                  {shown.size > 1 ? ` · ${shown.size - queue.length + 1} of ${shown.size}` : ""}
                 </p>
               </div>
             </div>

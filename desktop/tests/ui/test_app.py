@@ -38,6 +38,8 @@ window.__TAURI_INTERNALS__ = {
   unregisterCallback: () => {},
   invoke: async (cmd, args) => {
     if (cmd === 'plugin:event|listen') { (window.__listeners[args.event] ||= []).push(args.handler); return args.handler; }
+    (window.__invoked ||= []).push(cmd);
+    if (cmd === 'uninstall_cogdex') throw "Couldn't move Cogdex to the Trash, so nothing was deleted.";
     return ({ ensure_backend: { baseUrl: 'http://127.0.0.1:8742', token: 'demo', healthy: true },
       app_location: { needsMove: false }, system_info: { memoryTotalGb: 16, diskFreeGb: 200 },
       'plugin:notification|is_permission_granted': false })[cmd] ?? null;
@@ -56,6 +58,7 @@ class Backend:
         self.state, self.calls = state, []
         # What the next checks of the folder find: (new files, still being read).
         self.arriving = []
+        self.reviews = None  # Set by a scene that needs its own.
 
     def __call__(self, route):
         request = route.request
@@ -80,6 +83,11 @@ class Backend:
         if method == "DELETE":
             return route.fulfill(json={"deleted": 1})
         sync = {"events": [], "latest_id": 1}
+        if self.reviews is not None and path.startswith("/reviews"):
+            if method == "POST":
+                self.reviews = [r for r in self.reviews if str(r["id"]) != path.split("/")[2]]
+                return route.fulfill(json={"facts": [{}]})
+            return route.fulfill(json={"reviews": self.reviews})
         if path == "/sync/events" and self.arriving:
             names, pending = self.arriving.pop(0)
             sync = {"latest_id": 9, "pending": pending, "events": [
@@ -332,11 +340,71 @@ def run():
             check("three files are announced as three", True)
             page.close()
 
+        def reviews_arriving_while_one_is_open():
+            def waiting(number):
+                name = f"Card {number}.pdf"
+                return {**REVIEW, "id": number, "name": name, "path": f"/sync/{name}"}
+
+            page, backend = open_app()
+            title = page.get_by_role("heading", name="Check these details")
+            backend.reviews = [waiting(11)]
+            backend.arriving = [(["Card 11.pdf"], 3)] + [([], 3)] * 50
+            title.wait_for(timeout=8000)
+            page.get_by_label("Who or what is this about?").fill("Typed so far")
+            backend.reviews = [waiting(13), waiting(12), waiting(11)]
+            backend.arriving = [(["Card 12.pdf", "Card 13.pdf"], 2)] + [([], 2)] * 50
+            page.get_by_text("1 of 3").wait_for(timeout=8000)
+            check("the one being checked stays", page.get_by_label("Who or what is this about?").input_value() == "Typed so far")
+            save = page.get_by_role("button", name="Save", exact=True)
+            for count in ("2 of 3", "3 of 3"):
+                save.click()
+                page.get_by_text(count).wait_for(timeout=5000)
+            check("later documents are asked about too", title.count() == 1)
+
+            page.get_by_role("button", name="Not now").last.click()
+            backend.reviews = [*backend.reviews, waiting(14)]
+            backend.arriving = [(["Card 14.pdf"], 1)] + [([], 1)] * 50
+            page.wait_for_timeout(5000)
+            check("Not now is not asked again while files are being read", title.count() == 0)
+            backend.arriving = [([], 0), ([], 0)]
+            page.wait_for_timeout(4500)
+            backend.reviews = [*backend.reviews, waiting(15)]
+            backend.arriving = [(["Card 15.pdf"], 0)]
+            title.wait_for(timeout=8000)
+            check("a document added later is asked about", True)
+            for _ in range(3):
+                save.click()
+                page.wait_for_timeout(300)
+            check("the window closes after the last one", title.count() == 0)
+            page.close()
+
+        def uninstalling():
+            page, _ = open_app()
+            nav(page, "Settings")
+            asked = lambda: page.evaluate("(window.__invoked || []).filter((c) => c === 'uninstall_cogdex').length")
+            page.get_by_role("button", name="Uninstall…").click()
+            dialog = page.get_by_role("alertdialog")
+            check("says documents stay", dialog.get_by_text("The files in your Cogdex folder stay").is_visible())
+            button = dialog.get_by_role("button", name="Uninstall")
+            check("needs the word typed", button.is_disabled())
+            page.keyboard.press("Enter")
+            check("Enter alone does nothing", asked() == 0)
+            dialog.get_by_role("button", name="Cancel").click()
+            check("Cancel uninstalls nothing", asked() == 0 and dialog.count() == 0)
+            page.get_by_role("button", name="Uninstall…").click()
+            page.keyboard.type("uninstall")
+            button.click()
+            page.get_by_text("so nothing was deleted").wait_for(timeout=5000)
+            check("asked once, and a failure is shown", asked() == 1)
+            page.close()
+
         def edge_states():
             for theme in ("light", "dark"):
                 page, _ = open_app(theme, state="empty")
+                check("welcome names the folder", page.get_by_text("Or put files in your Cogdex_Sync folder").is_visible()
+                      and page.get_by_role("button", name="Show in Finder").is_visible())
                 nav(page, "Documents")
-                check("empty documents", page.get_by_text("No documents yet").is_visible())
+                check("empty documents", page.get_by_text("or put them in your Cogdex_Sync folder").is_visible())
                 check("no filters when empty", page.get_by_role("group", name="Show one kind of document").count() == 0)
                 nav(page, "Saved details")
                 check("empty details", page.get_by_text("Nothing saved yet").is_visible())
@@ -353,7 +421,7 @@ def run():
 
         for scene in (screens, history_and_shortcuts, filters, saved_details, chats_and_asking,
                       popovers_and_review, faces, drag_and_drop,
-                      files_arriving_together, edge_states):
+                      files_arriving_together, reviews_arriving_while_one_is_open, uninstalling, edge_states):
             scenario(scene.__name__, scene)
         check(f"no console errors {errors[:3]}", not errors)
         browser.close()

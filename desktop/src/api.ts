@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ApiError, onTime } from "./lateReply";
 import type {
   AskResponse,
   BackendInfo,
@@ -21,13 +22,7 @@ import type {
 const TOKEN_KEY = "cogdex.token";
 const BASE_KEY = "cogdex.baseUrl";
 
-export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
+export { ApiError };
 
 let baseUrl = localStorage.getItem(BASE_KEY) || "http://127.0.0.1:8742";
 let token = localStorage.getItem(TOKEN_KEY) || "";
@@ -76,6 +71,15 @@ export function moveToApplications(): Promise<void> {
   return invoke("move_to_applications");
 }
 
+/** Removes the app and everything it saved, then quits. Only returns if that failed. */
+export async function uninstallCogdex(): Promise<void> {
+  try {
+    await invoke("uninstall_cogdex");
+  } catch (error) {
+    throw new Error(typeof error === "string" ? error : "Couldn’t uninstall Cogdex. Try again.");
+  }
+}
+
 export function copyDiagnostics(): Promise<void> {
   return invoke("copy_diagnostics");
 }
@@ -92,19 +96,24 @@ export async function reloadTokenFromDisk(): Promise<string | null> {
   return next;
 }
 
-type RequestOptions = { method?: string; body?: unknown };
+type RequestOptions = { method?: string; body?: unknown; wait?: boolean };
 
 async function request(
   path: string,
-  { method = "GET", body }: RequestOptions = {},
+  { method = "GET", body, wait }: RequestOptions = {},
 ): Promise<Response> {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
+      // The web view drops a request that hears nothing for 60 seconds.
+      ...(wait ? { "X-Cogdex-Wait": "1" } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    // The web view's own words are "Load failed".
+    throw new Error("Cogdex didn’t respond. Try again. If that doesn’t help, quit Cogdex and open it again.");
   });
 
   if (!response.ok) {
@@ -121,9 +130,9 @@ async function request(
 }
 
 export async function api<T>(path: string, options?: RequestOptions): Promise<T> {
-  const response = await request(path, options);
+  const response = await request(path, { ...options, wait: true });
   if (response.status === 204) return null as T;
-  return response.json() as Promise<T>;
+  return onTime<T>(await response.json());
 }
 
 /**

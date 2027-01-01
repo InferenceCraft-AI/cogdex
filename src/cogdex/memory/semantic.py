@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -143,6 +144,28 @@ _ID_DOCUMENT = re.compile(
     r"passport|driver'?s?[\s_-]*licen[cs]e|\bvisa\b|birth[\s_-]*certificate|certificate of birth",
     re.IGNORECASE,
 )
+
+
+_CARD_STATEMENT = re.compile(r"\bcard ending\b|\bminimum payment\b|\bpayment due\b", re.IGNORECASE)
+
+
+# "Insured: MAYA E RIVERA, SAM RIVERA", or the names on the line below the label.
+_POLICY_HOLDERS = re.compile(
+    r"^[ \t]*(?:(?:named )?insured(?:\(s\)|s)?|policy[ -]?holders?|insured drivers?|covered drivers?)"
+    r"(?: names?)?[ \t]*(?::[ \t]*\n?|\n)(?P<names>[^\n]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _is_policy_holder(text: str, tokens: list[str]) -> bool:
+    """Whether an insurance card or policy names this person as one it insures."""
+    first_names = {
+        words[0].casefold()
+        for match in _POLICY_HOLDERS.finditer(text)
+        for name in re.split(r",|&|\band\b", match["names"], flags=re.IGNORECASE)
+        if (words := re.findall(r"[^\W\d_]+", name))
+    }
+    return any(token.casefold() in first_names for token in tokens)
 
 
 def is_relation_question(query: str) -> bool:
@@ -293,12 +316,32 @@ def _chunk_key(chunk: dict) -> tuple:
     return (chunk.get("source_path"), chunk.get("chunk_index"), chunk.get("rowid"))
 
 
+# How a document says it. Only for picking one more document to read.
+_NEAR_WORDS = {
+    "married": ("marriage",), "marry": ("marriage",), "wedding": ("marriage",),
+    "parents": ("mother", "father"), "ssn": ("social", "security"), "social": ("ssn",),
+    "born": ("birth",), "doctor": ("pcp", "physician"), "medicine": ("pharmacy", "prescription"),
+    "medication": ("pharmacy", "prescription"), "prescribed": ("pharmacy", "prescription"),
+    "pediatrician": ("pediatrics", "pediatric"), "emergency": ("er",), "er": ("emergency",),
+}
+
+
+def _given_names(texts: dict[str, str]) -> set[str]:
+    from cogdex.people import known_given_names
+
+    return known_given_names(texts)
+
+
 def _word_in_text(word: str, text: str) -> bool:
     """True when ``text`` contains ``word``, or the stem a 6-letter word searches by."""
     if re.search(rf"\b{re.escape(word)}\b", text):
         return True
     # "issued" is searched as issu*, which is how "Date of issue" is indexed.
     return len(word) >= 6 and re.search(rf"\b{re.escape(word[:5])}", text) is not None
+
+
+# An insurance card prints "GRP: 868580", or "Grp#".
+_SHORTENED = {"group": r"gr(?:ou)?ps?"}
 
 
 def wrong_field_number(query: str, answer: str, chunks: list[dict]) -> bool:
@@ -330,7 +373,7 @@ def wrong_field_number(query: str, answer: str, chunks: list[dict]) -> bool:
             if not found:
                 continue
             lower = window.lower()
-            if all(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels):
+            if all(re.search(rf"\b{_SHORTENED.get(label, re.escape(label))}\b", lower) for label in labels):
                 return False
             if re.search(r"\b(number|no)\b|\bno\.", lower):
                 competing = True
@@ -984,7 +1027,39 @@ class SemanticMemory:
         by_name = sorted((p for p in scores if scores[p] >= 0.5), key=lambda p: (-scores[p], p))
         by_text = [hit["source_path"] for hit in hits if hit.get("source_path")]
         first = by_name[:1] + by_text[:1] + by_name[1:2] + by_text
-        return list(dict.fromkeys(first))[:limit]
+        chosen = list(dict.fromkeys(first))[:limit]
+        # One more: vectors passed over the receipt that prints "Lisinopril 10mg".
+        # "ER" is too short for the words above.
+        words |= {word.lower() for word in re.findall(r"\b[A-Z]{2}\b", query)} - _FTS_STOPWORDS
+        return list(dict.fromkeys([*chosen, *self._by_rare_words(words)]))
+
+    def _by_rare_words(self, words: set[str]) -> list[str]:
+        """The one document that prints most of the question's uncommon words, if any does."""
+        texts = self.document_texts()
+        holding: dict[str, set[str]] = {}
+        titled: dict[str, set[str]] = {}
+        for path, text in texts.items():
+            title = set(re.findall(r"[^\W\d_]{2,}", " ".join([re.sub(r"[\W_]+", " ", Path(path).stem), text[:300]]).lower()))
+            printed = title | set(re.findall(r"[^\W\d_]{2,}", text.lower()))
+            for word in words:
+                said = {word, *_NEAR_WORDS.get(word, ())}
+                if said & printed:
+                    holding.setdefault(word, set()).add(path)
+                if said & title:
+                    titled.setdefault(word, set()).add(path)
+        # A paper with everyone who was named comes before one with more of the other words.
+        names = [paths for word, paths in holding.items() if word in _given_names(texts)]
+        everyone = set.intersection(*names) if names else set()
+        scores: dict[str, float] = {}
+        for word, paths in holding.items():
+            for path in paths & everyone if everyone else paths:
+                rare = math.log(1 + len(texts) / len(paths))
+                # A tax return prints "marriage" somewhere. A marriage certificate starts with it.
+                scores[path] = scores.get(path, 0) + rare * (2 if path in titled.get(word, ()) else 1)
+        ranked = sorted(scores, key=lambda path: (-scores[path], path))
+        best = [path for path in ranked if scores[path] == scores[ranked[0]]]
+        # Level with many others says the words do not settle which document it is.
+        return best if len(best) <= 2 else []
 
     def best_passages(self, query: str, source: str, limit: int = 8) -> list[dict]:
         """One document's passages for ``query``, in reading order; all of a short one."""
@@ -1017,6 +1092,12 @@ class SemanticMemory:
         for source, parts in by_file.items():
             text = "\n".join(part["content"] for part in parts)
             if not _ID_DOCUMENT.search(f"{Path(source).name}\n{text}"):
+                continue
+            # A Visa card's statement is not a visa.
+            if _CARD_STATEMENT.search(text) and not _ID_DOCUMENT.search(re.sub(r"\bvisa\b", "", f"{Path(source).name}\n{text}", flags=re.IGNORECASE)):
+                continue
+            # A car insurance card says to swap driver's license details after a crash.
+            if not _ASKS_FOR_ID.search(query) and _is_policy_holder(text, tokens):
                 continue
             if all(identity_score(part["content"], tokens, source) < _IDENTITY_PRIMARY for part in parts):
                 return True
@@ -1065,6 +1146,19 @@ class SemanticMemory:
             ).fetchall()
             chunks.extend(sorted((dict(row) for row in rows), key=lambda c: c["chunk_index"]))
         return chunks[:limit]
+
+    def shown_with(self, sources: list[str]) -> list[dict]:
+        """Passages to send with an answer, some from every document it names.
+
+        Twelve documents were listed as expiring, and the long ones used up the limit.
+        Clicking the others said "Cogdex no longer has this document".
+        """
+        chunks = self.chunks_for(sources)
+        sent = {chunk["source_path"] for chunk in chunks}
+        for source in dict.fromkeys(sources):
+            if source not in sent:
+                chunks += self.chunks_for([source], limit=2)
+        return chunks
 
     def _prefer_topic_matches(self, query: str, chunks: list[dict]) -> list[dict]:
         """When the question names a document topic, float matching chunks up.
