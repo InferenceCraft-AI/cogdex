@@ -156,6 +156,20 @@ def unprinted_measures(answer: str, printed: str) -> list[str]:
 _DATED = re.compile(r"\b(?:expires?|expired|issued|due|valid until)\s+(?:on\s+)?\**([A-Z]{0,3}\d[\w-]{5,})\**\s*\.?\s*$", re.IGNORECASE)
 
 
+_ASKS_SSN = re.compile(r"^\W*(?:what|whats|tell|give|show)\b.*\b(?:ssn|social security(?: number| no\.?)?)\W*$", re.IGNORECASE)
+
+
+def is_not_an_ssn(question: str, answer: str) -> bool:
+    """"Omar's Social Security number is 55120", which is the group number on a health card.
+
+    Nine digits, or the last four of a masked one, is what such a number looks like.
+    """
+    if not _ASKS_SSN.search(question):
+        return False
+    given = [re.sub(r"\D", "", found) for found in re.findall(r"(?<!\w)[\dXx*\u2022][\dXx*\u2022 -]*\d(?!\w)", answer)]
+    return bool(given) and not any(len(digits) in {4, 9} for digits in given)
+
+
 _ASKS_ID = re.compile(r"\b(?:id|number|no|account|policy|member|group)\b", re.IGNORECASE)
 _CODE = re.compile(r"(?<![\w$.,/-])[A-Z]{0,4}\d{3,}[A-Z\d]*(?![\w/-]|[.,]\d)")
 

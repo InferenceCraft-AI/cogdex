@@ -168,3 +168,47 @@ def test_an_amount_from_somebody_elses_policy_is_refused() -> None:
     assert people.somebody_elses_amount(asked, "Omar Cole has $26,000 in personal property coverage.", _POLICIES)
     assert not people.somebody_elses_amount(asked, "Omar Cole has $18,000.00 in coverage.", _POLICIES)
     assert not people.somebody_elses_amount("How much is Omar's water bill?", "It is $88.20.", _POLICIES)
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [("Omar's social security number is 55120.", True), ("It is **FC228104**.", False), ("It is 900-12-3456.", False),
+     ("It is ***-**-3456.", False), ("It ends in 3456.", False), ("I couldn't find that.", False)],
+)
+def test_a_short_number_is_not_a_social_security_number(answer: str, refused: bool) -> None:
+    assert grounded.is_not_an_ssn("What is Omar's social security number?", answer) is refused
+    assert not grounded.is_not_an_ssn("When was Omar's social security card issued?", answer)
+
+
+def test_mmr_is_looked_up_by_its_three_names_too() -> None:
+    from cogdex.agent import expand_abbreviations
+
+    assert expand_abbreviations("When was Nia's MMR vaccine?") == "When was Nia's MMR (measles mumps rubella) vaccine?"
+    spelled = "When was Nia's MMR (measles mumps rubella) vaccine?"
+    assert expand_abbreviations(spelled) == spelled
+
+
+def test_a_social_security_number_beside_a_name_on_a_tax_return() -> None:
+    page = (
+        "Form 1040\nOMAR RAJ COLE 900-12-3456\nNIA COLE 900-65-4321\nOMAR RAJ COLE & NIA COLE 900-12-3456\n"
+        "AVA OMAR 900-11-1111\nOLE 900-12-3456"
+    )
+    pages = {"/d/Tax_2025.pdf": page}
+    assert readout.ssn_beside_a_name("What is Omar\u2019s ssn ?", pages) == (
+        "Omar Raj Cole's Social Security number is **900-12-3456**.", ["/d/Tax_2025.pdf"]
+    )
+    # A PDF's lines may end in a carriage return.
+    assert readout.ssn_beside_a_name("What is Omar's SSN?", {"/d/Tax_2025.pdf": page.replace("\n", "\r\n")})
+    assert "900-65-4321" in readout.ssn_beside_a_name("whats nia's social security number", pages)[0]
+    assert readout.ssn_beside_a_name("What is Leo's SSN?", pages) is None
+    assert readout.ssn_beside_a_name("When was Omar's SSN card issued?", pages) is None
+    # Two numbers for one name, so neither is given.
+    assert readout.ssn_beside_a_name("What is Omar's SSN?", {**pages, "/d/b.pdf": "OMAR COLE 900-77-7777"}) is None
+
+
+def test_an_answer_in_capitals_is_put_in_normal_case() -> None:
+    assert readout.not_shouted("OMAR COLE'S SOCIAL SECURITY NUMBER IS 900-12-3456.") == (
+        "Omar Cole's Social Security number is 900-12-3456."
+    )
+    assert readout.not_shouted("Omar Cole's visa type is H1B.") == "Omar Cole's visa type is H1B."
+    assert readout.not_shouted("W1234 56789") == "W1234 56789"

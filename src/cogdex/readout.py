@@ -173,6 +173,52 @@ def previous_amount(question: str, documents: dict[str, str]) -> Found | None:
     return f"The previous {asks['what'].casefold()} was **${found[0]}**.", [found[1]]
 
 
+_ASKS_SSN = re.compile(
+    r"^\W*(?:(?:what|whats|what['\u2019]s|tell me|give me|show me)\s+(?:is\s+)?)?(?P<name>[^\W\d_]+)(?:\s+(?P<last>[^\W\d_]+))?['\u2019]?s\s+"
+    r"(?:ssn|social(?: security)?(?: number| no\.?)?)\W*$",
+    re.IGNORECASE,
+)
+_NAME_THEN_SSN = re.compile(r"^[ \t]*(?P<who>[^\W\d_]{2,}(?:[ \t]+[^\W\d_]+){1,4})[ \t]+(?P<ssn>\d{3}-\d{2}-\d{4})[ \t\r]*$", re.MULTILINE)
+
+
+def ssn_beside_a_name(question: str, documents: dict[str, str]) -> Found | None:
+    """"OMAR COLE 900-12-3456" on a tax return, where the label is nowhere near.
+
+    A line with two names is skipped: whose number it is, it does not say.
+    """
+    asks = _ASKS_SSN.match(question)
+    if not asks:
+        return None
+    wanted = {part.casefold() for part in (asks["name"], asks["last"]) if part}
+    found: dict[str, list[str]] = {}
+    who = ""
+    for path, text in documents.items():
+        for line in _NAME_THEN_SSN.finditer(text):
+            names = line["who"].casefold().split()
+            # First name first, so a child surnamed after a parent is not the parent.
+            if names[0] == asks["name"].casefold() and wanted <= set(names):
+                found.setdefault(line["ssn"], [])
+                if path not in found[line["ssn"]]:
+                    found[line["ssn"]].append(path)
+                who = line["who"]
+    if len(found) != 1:
+        return None
+    number, paths = next(iter(found.items()))
+    return f"{who.title()}'s Social Security number is **{number}**.", paths
+
+
+_SHOUTED = re.compile(r"^(?P<who>[A-Z][A-Z .-]+)'S (?P<what>[A-Z ]+) IS (?P<value>[^a-z]+)$")
+
+
+def not_shouted(answer: str) -> str:
+    """"OMAR COLE'S SOCIAL SECURITY NUMBER IS …", copied from a card printed in capitals."""
+    said = _SHOUTED.match(answer.strip())
+    if not said:
+        return answer
+    what = said["what"].lower().replace("social security", "Social Security")
+    return f"{said['who'].title()}'s {what} is {said['value']}"
+
+
 _ASKS_PASSWORD = re.compile(r"\bpass(?:word|code)\b", re.IGNORECASE)
 _WHERE_KEPT = re.compile(r"^[ \t]*((?:[\w-]+ ){0,2}pass(?:word|code) (?:location|hint))[ \t]*:[ \t]*(\S[^\n]{2,80})$", re.IGNORECASE | re.MULTILINE)
 

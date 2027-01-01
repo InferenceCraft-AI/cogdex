@@ -1074,7 +1074,7 @@ class Agent:
                 "facts_used": [],
             }
 
-        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits, readout.password, readout.coverage, readout.previous_amount):
+        for reader in (readout.covered_people, readout.plan_name, readout.deductible, readout.phone, readout.deposits, readout.password, readout.coverage, readout.previous_amount, readout.ssn_beside_a_name):
             laid_out = reader(prompt_question, documents)
             if laid_out:
                 reply, paths = laid_out
@@ -1294,6 +1294,18 @@ class Agent:
             answer, citations, note = NOT_FOUND_REPLY, [], None
         elif answered and (
             wrong_field_number(prompt_question, answer, chunks)
+            # A saved detail reaches the model without its page, where the label is.
+            or not _quotes_a_number_from(answer, chunks)
+            and wrong_field_number(
+                prompt_question,
+                answer,
+                [
+                    {"content": text, "source_path": path}
+                    for path, text in documents.items()
+                    if Path(path).name in citations
+                ],
+            )
+            or grounded.is_not_an_ssn(prompt_question, answer)
             or number_from_another_document(
                 prompt_question if _NAMES_A_DOCUMENT.search(prompt_question) else search_query,
                 answer,
@@ -1338,6 +1350,7 @@ class Agent:
             answer = (
                 expiry.in_date_or_not(prompt_question, answer, documents, citations, today) or answer
             )
+            answer = readout.not_shouted(answer)
             answer = readout.every_date(prompt_question, answer, citations, documents) or answer
             answer = grounded.finish_numbers(
                 prompt_question,
@@ -1613,11 +1626,19 @@ _NAMES_A_DOCUMENT = re.compile(
 )
 
 
+def _quotes_a_number_from(answer: str, chunks: list[dict]) -> bool:
+    """Whether a number in the answer is on a page that was looked up."""
+    numbers = {run for run in re.findall(r"[A-Z0-9][A-Z0-9-]{4,}", answer.upper()) if any(c.isdigit() for c in run)}
+    return any(number in chunk.get("content", "").upper() for number in numbers for chunk in chunks)
+
+
 def expand_abbreviations(text: str) -> str:
     """Spell out "DL", which retrieval and the model otherwise treat as two letters."""
     text = insurance.name_the_number(text)
     text = _DL.sub("driver's licence", text)
     text = re.sub(r"\bktn\b", "Known Traveler Number", text, flags=re.IGNORECASE)
+    # A record may print only the three names.
+    text = re.sub(r"\bmmr\b(?!\W*measles)", "MMR (measles mumps rubella)", text, flags=re.IGNORECASE)
     # "What's Maya's DL?" is asking for its number.
     return _BARE_LICENCE.sub(r"\g<0> number", text)
 
